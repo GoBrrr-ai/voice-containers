@@ -349,7 +349,9 @@ def _run_served(
             }
             job_path = run_dir / f"job_{eid}.json"
             job_path.write_text(json.dumps(job, ensure_ascii=False))
-            if not _wait_served(host_port):
+            if not _wait_served(
+                host_port, timeout_s=float((serve or {}).get("timeout_s") or 300.0)
+            ):
                 logs = subprocess.run(
                     ["docker", "logs", name], capture_output=True, text=True
                 ).stdout

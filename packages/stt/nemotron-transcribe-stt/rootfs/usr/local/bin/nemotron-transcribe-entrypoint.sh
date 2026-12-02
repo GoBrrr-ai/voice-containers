@@ -75,7 +75,8 @@ if ! checkpoint_ok; then
 fi
 
 # ---- 2. vLLM server -----------------------------------------------------------
-AUDIO_LIMIT="${NEMOTRANSCRIBE_AUDIO_LIMIT:-'{\"audio\":{\"count\":1,\"length\":57600000}}'}"
+DEFAULT_AUDIO_LIMIT='{"audio":{"count":1,"length":57600000}}'  # 3600 s of 16 kHz
+AUDIO_LIMIT="${NEMOTRANSCRIBE_AUDIO_LIMIT:-$DEFAULT_AUDIO_LIMIT}"
 
 vllm serve "$MODEL_DIR" \
     --served-model-name "$SERVED" \
