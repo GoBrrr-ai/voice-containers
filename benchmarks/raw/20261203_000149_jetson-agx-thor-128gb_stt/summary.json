@@ -1,0 +1,43 @@
+{
+  "task": "stt",
+  "n": 500,
+  "n_ok": 500,
+  "per_engine": {
+    "nemotron_transcribe_0": {
+      "n": 500,
+      "n_ok": 500,
+      "wer": 0.015298271023807368,
+      "cer": 0.004859387923904053,
+      "sub_rate": 0.012039467728795147,
+      "del_rate": 0.0024441024712591655,
+      "ins_rate": 0.0008147008237530552,
+      "ser": 0.2,
+      "empty_rate": 0.0,
+      "hallucination_rate": 0.0,
+      "rtf": 0.07487896706629865,
+      "rtf_n": 500,
+      "rtf_mean": 0.08165167241939554,
+      "rtf_std": 0.03921544124844352,
+      "rtf_min": 0.029367214238410596,
+      "rtf_max": 0.5468440379174853,
+      "rtf_p90": 0.12660145605313594,
+      "rtf_p95": 0.1458101519173936,
+      "rtf_p99": 0.16869451883765313,
+      "rtf_iqr": 0.0471586150691585,
+      "rtf_mad": 0.0010370277027636767,
+      "rtf_low_confidence": false,
+      "offline_latency_s": 0.4635918255,
+      "offline_latency_s_n": 500,
+      "offline_latency_s_mean": 0.528850569288,
+      "offline_latency_s_std": 0.2794725551302232,
+      "offline_latency_s_min": 0.306870139,
+      "offline_latency_s_max": 5.566872306,
+      "offline_latency_s_p90": 0.7588303483,
+      "offline_latency_s_p95": 0.8349555556999998,
+      "offline_latency_s_p99": 1.0428642658899998,
+      "offline_latency_s_iqr": 0.22367972775,
+      "offline_latency_s_mad": 0.010541086507014028,
+      "offline_latency_s_low_confidence": false
+    }
+  }
+}

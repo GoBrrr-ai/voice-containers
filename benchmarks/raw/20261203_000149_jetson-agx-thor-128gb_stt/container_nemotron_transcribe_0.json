@@ -1,0 +1,1 @@
+{"engine": "nemotron_transcribe", "engine_id": "nemotron_transcribe_0", "image": "narandill/nemotron-transcribe-stt:0.1.0", "requested_backend": "cuda", "container": "bench-stt-nemotron_transcribe_0-1796252512", "exit": 0, "wall_ns": 875990721716, "served": true, "host_port": 35295}

@@ -39,4 +39,5 @@ repeats: 1
 cooldown_s: 60
 soak_minutes: 0
 probes: {interval_ms: 1000, tegrastats: auto}
+publish_raw: true                   # metadata audit trail (default keys on "baseline" in run_name)
 output_dir: results
