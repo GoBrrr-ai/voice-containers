@@ -9,6 +9,7 @@ packages/stt/parakeet-tdt-stt
 packages/stt/parakeet-tdt-cpp-stt
 packages/stt/parakeet-tdt-ort-stt
 packages/stt/nemotron-streaming-stt
+packages/stt/nemotron-transcribe-stt
 packages/tts/piper1-tts
 packages/tts/kokoro-tts
 packages/tts/phonon31m-tts

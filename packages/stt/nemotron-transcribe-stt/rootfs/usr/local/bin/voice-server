@@ -1,0 +1,675 @@
+#!/usr/bin/env python3
+"""voice-api v1 STT adapter — NVIDIA Nemotron 3.5 Transcribe via vLLM
+(NeMo Speech `nemo_speechlm` plugin + CTC-timestamp middleware).
+
+# The vLLM engine (1x H100-class/Thor) is started by nemotron-transcribe-entrypoint.sh
+# on 127.0.0.1:$NEMOTRANSCRIBE_VLLM_PORT (default 8001); this process exposes the repo
+# contract on $NEMOTRANSCRIBE_PORT (default 8080) and translates:
+#
+#   GET  /health                      -> status + backend reachability
+#   GET  /v1/voices | /v1/models      -> the TWO baked voices (plain + speaker-tagged)
+#   POST /v1/audio/transcriptions      -> multipart ('file' required) or raw WAV body
+#     body: 12-bit mono WAV, 16-bit PCM; rates other than 16 kHz are resampled
+#     model: 'nemotron-3.5-transcribe-*' (plain) or the '-spk' suffix (speaker tags
+#            + CTC word timestamps, speaker map, segment times in verbose_json)
+#     language: BCP-47-ish code (see LANGUAGES, 40), 'as spoken' by default
+#     prompt: context terms (contextual ASR), appended to the instruction
+#     response_format: json | text | verbose_json (speaker mode: words+segments)
+#     stream=true -> SSE partials proxied from the backend delta stream
+#
+# Auth: optional bearer gate VOICE_API_TOKEN (unset = open). One request at a time.
+# Adapter core style from packages/stt/faster-whisper-stt (bench/engines/client.py).
+"""
+
+import email
+import base64
+import io
+import json
+import os
+import re
+import signal
+import sys
+import threading
+import urllib.error
+import urllib.request
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import numpy as np
+
+try:
+    from scipy.signal import resample_poly
+except ImportError:  # scipy ships with the nemo dependency set
+    resample_poly = None
+
+ENGINE = "nemotron_transcribe"
+VERSION = "0.1.0"
+
+BACKEND = os.environ.get("NEMOTRANSCRIBE_BACKEND", "http://127.0.0.1:8001").rstrip("/")
+PORT = int(os.environ.get("NEMOTRANSCRIBE_PORT", "8080"))
+VARIANT = os.environ.get("NEMOTRANSCRIBE_VARIANT", "fp8")
+BASE_ID = f"nemotron-3.5-transcribe-{VARIANT}"
+SPK_ID = f"{BASE_ID}-spk"
+VOICE_IDS = (BASE_ID, SPK_ID)
+SERVED = os.environ.get("NEMOTRANSCRIBE_SERVED_MODEL") or BASE_ID
+MAX_TOKENS = int(os.environ.get("NEMOTRANSCRIBE_MAX_TOKENS", "20000"))
+BACKEND_TIMEOUT = int(os.environ.get("NEMOTRANSCRIBE_BACKEND_TIMEOUT_S", "3600"))
+
+# Long-audio chunking: above THRESHOLD the adapter splits the WAV into ~LEN s chunks
+# (OVERLAP s seam), transcribes each, and reconciles per-chunk <spk:N> labels by
+# same-instant word co-occurrence in the overlaps (earlier chunk owns the seam).
+# Rationale: the 74-min single-shot wedges the 0.34 dev scheduler (see task/diarization);
+# ~25-min chunks are the proven regime. 0 disables chunking.
+CHUNK_THRESHOLD_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_THRESHOLD_S", "1800"))
+CHUNK_LEN_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_LEN_S", "1500"))
+CHUNK_OVERLAP_S = 60
+
+LANGUAGES = {
+    "cs": "Czech", "nl": "Dutch", "en": "English", "fr": "French", "de": "German",
+    "hi": "Hindi", "it": "Italian", "ko": "Korean", "pl": "Polish", "pt": "Portuguese",
+    "ru": "Russian", "sk": "Slovak", "es": "Spanish", "bg": "Bulgarian", "hr": "Croatian",
+    "da": "Danish", "et": "Estonian", "fi": "Finnish", "hu": "Hungarian", "ja": "Japanese",
+    "lv": "Latvian", "lt": "Lithuanian", "ro": "Romanian", "sl": "Slovenian", "sv": "Swedish",
+    "th": "Thai", "tr": "Turkish", "uk": "Ukrainian", "ar": "Arabic", "bn": "Bengali",
+    "zh": "Chinese", "el": "Greek", "he": "Hebrew", "id": "Indonesian", "mt": "Maltese",
+    "mr": "Marathi", "tl": "Filipino", "ta": "Tamil", "te": "Telugu", "vi": "Vietnamese",
+}
+
+PROMPT_PLAIN = (
+    "Audio transcription. Language: {lang}. Wording: omit fillers and accidental "
+    "repetitions; keep the remaining spoken wording unchanged. Formatting: punctuation "
+    "and capitalization. Output: transcript only."
+)
+PROMPT_SPK = (
+    "Transcribe this audio with punctuation and capitalization. Include all spoken "
+    "words and verbal fillers. Write numbers in their standard written form. Put "
+    "speaker tags <spk:0> <spk:1> <spk:2> <spk:3> on the transcription. Language: {lang}."
+)
+GCD = lambda a, b: __import__("math").gcd(a, b)  # noqa: E731
+
+_LOCK = threading.Lock()
+
+
+def _lang_name(code):
+    if not code or code.lower() in ("as spoken", "auto", "detect"):
+        return "as spoken"
+    return LANGUAGES.get(code.lower(), code.capitalize())
+
+
+def _prompt(spk, lang_code, ctx_terms):
+    lang = _lang_name(lang_code)
+    base = PROMPT_SPK.format(lang=lang) if spk else PROMPT_PLAIN.format(lang=lang)
+    ctx = (ctx_terms or "").strip()
+    if ctx:
+        base = base + f" Context terms: {ctx}."
+    return base
+
+
+def _resample_16k(samples, sr):
+    """16 kHz mono float32; scipy resample_poly with a linear fallback."""
+    if sr == 16000 or len(samples) < 2:
+        return samples
+    g = GCD(sr, 16000)
+    up, down = 16000 // g, sr // g
+    if resample_poly is not None and up * down <= 8:
+        return resample_poly(samples, up, down).astype(np.float32)
+    n = max(1, int(len(samples) * 16000 / sr))
+    return np.interp(np.arange(n) * sr / 16000.0, np.arange(len(samples)), samples).astype(np.float32)
+
+
+def _load_pcm16k(wav_bytes):
+    """mono 16-bit WAV -> (float32 samples @16 kHz, duration s)"""
+    with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+        sr, sw, ch = w.getframerate(), w.getsampwidth(), w.getnchannels()
+        pcm = w.readframes(w.getnframes())
+    if sw != 2:
+        raise ValueError(f"expected 16-bit PCM WAV, got {sw * 8}-bit")
+    if ch != 1:
+        raise ValueError(f"expected mono WAV, got {ch} channels")
+    samples = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0
+    return _resample_16k(samples, sr), len(pcm) / 2 / sr
+
+
+def _wav_b64(samples):
+    """float32 mono samples -> (16 kHz PCM s16 WAV b64, duration s)"""
+    out = np.clip(np.asarray(samples, dtype=np.float32) * 32767.0, -32768, 32767).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(out.tobytes())
+    return base64.b64encode(buf.getvalue()).decode("ascii"), len(out) / 16000.0
+
+
+def _audio_b64(wav_bytes):
+    samples, _ = _load_pcm16k(wav_bytes)
+    return _wav_b64(samples)
+
+
+def _multipart(body, ct):
+    msg = email.message_from_bytes(b"Content-Type: " + ct.encode() + b"\r\n\r\n" + body)
+    fields, files = {}, {}
+    for part in msg.walk():
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            continue
+        payload = part.get_payload(decode=True) or b""
+        if part.get_filename():
+            files[name] = payload
+        else:
+            fields[name] = payload.decode("utf-8", "replace")
+    return fields, files
+
+
+def _post_json(path, payload, timeout=BACKEND_TIMEOUT):
+    req = urllib.request.Request(
+        BACKEND + path,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _get_json(path, timeout=4):
+    try:
+        with urllib.request.urlopen(BACKEND + path, timeout=timeout) as r:
+            raw = r.read()
+            # vLLM /health answers 200 with an empty body — tolerate it
+            return r.status, (json.loads(raw) if raw.strip() else {})
+    except Exception:
+        return None, None
+
+
+def _segments_from_tags(text):
+    parts = re.split(r"(<spk:\d+>)", text)
+    cur = None
+    segments = []
+    for part in parts:
+        if not part:
+            continue
+        if re.fullmatch(r"<spk:\d+>", part):
+            cur = part[4:-1]  # "spk:0"
+            continue
+        if cur is None:
+            cur = "spk:0"
+        piece = part
+        if segments and segments[-1]["speaker"] == cur:
+            segments[-1]["text"] += piece
+        else:
+            segments.append({"speaker": cur, "text": piece})
+    out = []
+    for s in segments:
+        t = " ".join(s["text"].split())
+        if t:
+            out.append({"speaker": s["speaker"], "text": t})
+    return out
+
+
+def _quiet_mask(samples, sr=16000):
+    """per-second quiet flags; threshold = 12th percentile RMS of the file"""
+    sec = len(samples) // sr
+    if sec < 4:
+        return None, None
+    rms = np.sqrt((samples[:sec * sr].reshape(sec, sr) ** 2).mean(axis=1))
+    thr = max(0.004, float(np.percentile(rms, 12)))
+    return rms < thr, thr
+
+
+def _quiet_mid(qmask, lo, hi, min_s=8):
+    """midpoint of the longest quiet run (>=min_s s) within [lo,hi]; None if none"""
+    if qmask is None or hi - lo < min_s:
+        return None
+    lo, hi = int(lo), int(hi)
+    best, best_len = None, min_s - 1
+    s = None
+    for i in range(lo, hi):
+        q = bool(qmask[i]) if 0 <= i < len(qmask) else False
+        if q and s is None:
+            s = i
+        if (not q or i == hi - 1) and s is not None:
+            e = i if not q else i + 1
+            if e - s >= best_len:
+                best, best_len = (s + e) / 2, e - s
+            s = None
+    return best
+
+
+def _chunk_bounds(dur, samples=None):
+    """chunk boundaries; seams placed inside long silences when available"""
+    step = max(1, CHUNK_LEN_S - CHUNK_OVERLAP_S)
+    qmask = _quiet_mask(samples)[0] if samples is not None else None
+    bounds, start = [], 0.0
+    while start < dur - 1e-6:
+        end = min(start + CHUNK_LEN_S, dur)
+        if end < dur - 1e-6 and qmask is not None:
+            mid = _quiet_mid(qmask, start + step * 0.7, start + step * 1.12)
+            if mid is not None and mid > start + step * 0.5 and mid < dur - 30:
+                end = float(mid)
+        bounds.append((start, end))
+        if end >= dur - 1e-6:
+            break
+        start = end - CHUNK_OVERLAP_S
+    return bounds
+
+
+def _chunk_labels(res):
+    return {w["speaker"] for w in res["words"]} | {s["speaker"] for s in res["diar"]}
+
+
+def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
+    """Chunked long-audio transcription; returns (text, ctc_dict, duration).
+
+    Per-chunk <spk:N> labels are reconciled across seams by word co-occurrence:
+    two words spoken at the same instant in the overlap are the same voice, so the
+    chunk pair's label graph is chained onto the first chunk's canonical labels.
+    """
+    bounds = _chunk_bounds(dur, samples)
+    if len(bounds) <= 1:
+        b64, _ = _wav_b64(samples)
+        return _engine_transcribe(spk, language, ctx_terms, b64, dur)
+
+    print(f"[voice-server] long audio ({dur:.0f}s) -> {len(bounds)} chunks "
+          f"~{CHUNK_LEN_S}s/+{CHUNK_OVERLAP_S}s overlap", flush=True)
+    results = []
+    for i, (a, b) in enumerate(bounds):
+        chunk = samples[int(a * 16000):int(b * 16000)]
+        b64, _ = _wav_b64(chunk)
+        res = None
+        for attempt in (0, 1):
+            try:
+                res = _engine_transcribe(spk, language, ctx_terms, b64, b - a)
+                break
+            except Exception as e:
+                if attempt:
+                    raise RuntimeError(f"chunk {i} [{a:.0f}-{b:.0f}s] failed: {e}") from e
+                print(f"[voice-server] chunk {i} failed once, retrying: {e}", flush=True)
+        text, ctc, _ = res
+        words = [dict(w) for w in ((ctc or {}).get("words") or [])]
+        for w in words:
+            w["start"] = float(w["start"]) + a
+            w["end"] = float(w["end"]) + a
+            w["speaker"] = str(w.get("speaker"))
+        diar = [{"speaker": str(s.get("speaker")), "start": float(s["start"]) + a,
+                 "end": float(s["end"]) + a} for s in ((ctc or {}).get("diarization") or [])]
+        err = f"chunk {i}: {ctc['error']}" if (ctc and ctc.get("error")) else None
+        results.append({"a": a, "b": b, "words": words, "diar": diar, "text": text, "err": err})
+
+    # label reconciliation: chunk 0 is canonical; each seam maps local->canonical
+    canon = [{lab: lab for lab in _chunk_labels(results[0])}]
+    for i in range(1, len(results)):
+        prev, cur = results[i - 1], results[i]
+        lo, hi = cur["a"], prev["b"]
+        mapping = {}
+        if hi - lo > 1.0:
+            score = {}
+            for wa in prev["words"]:
+                la_c = canon[i - 1].get(wa["speaker"], wa["speaker"])
+                for wb in cur["words"]:
+                    o = min(wa["end"], wb["end"]) - max(wa["start"], wb["start"])
+                    if o > 0.2 and max(wa["start"], wb["start"]) < hi and min(wa["end"], wb["end"]) > lo:
+                        key = (la_c, wb["speaker"])
+                        score[key] = score.get(key, 0.0) + o
+            used = set()
+            for (lc, lb), wgt in sorted(score.items(), key=lambda kv: -kv[1]):
+                if lb in mapping or lc in used:
+                    continue
+                mapping[lb] = lc
+                used.add(lc)
+        prev_canon = {canon[i - 1][l] for l in _chunk_labels(prev)}
+        if len(_chunk_labels(cur)) == 2 and len(prev_canon) == 2 and len(used) == 1:
+            rest = prev_canon - used
+            if len(rest) == 1:
+                for lab in _chunk_labels(cur):
+                    mapping.setdefault(lab, next(iter(rest)))
+        for lab in _chunk_labels(cur):
+            mapping.setdefault(lab, lab)  # unseen label: keep local (least surprise)
+        canon.append(mapping)
+        print(f"[voice-server] chunk {i} labels {sorted(_chunk_labels(cur))} -> {mapping}", flush=True)
+
+    words_out, diar_out = [], []
+    for i, r in enumerate(results):
+        hi = results[i + 1]["a"] if i + 1 < len(results) else 1e18
+        for w in r["words"]:
+            if w["start"] < hi:
+                w2 = dict(w)
+                w2["speaker"] = canon[i].get(w["speaker"], w["speaker"])
+                words_out.append(w2)
+        for s in r["diar"]:
+            if s["start"] < hi:
+                s2 = dict(s)
+                lab = canon[i].get(s["speaker"], s["speaker"])
+                s2["speaker"] = int(lab) if str(lab).isdigit() else lab
+                if i + 1 < len(results):  # clip into this chunk's ownership window
+                    s2["end"] = min(s2["end"], results[i + 1]["a"])
+                if s2["end"] > s2["start"]:
+                    diar_out.append(s2)
+    words_out.sort(key=lambda w: w["start"])
+    diar_out.sort(key=lambda s: s["start"])
+
+    if not spk:
+        text = " ".join(t.strip() for t in (r["text"] for r in results) if t and t.strip())
+        return text, None, dur
+
+    parts, last = [], None
+    for w in words_out:
+        m = re.search(r"(?:spk:)?(\d+)$", str(w["speaker"]))
+        n = m.group(1) if m else "0"
+        if w["speaker"] != last:
+            parts.append(f"<spk:{n}>")
+            last = w["speaker"]
+        parts.append(w.get("word") or "")
+    text = " ".join(p.strip() for p in parts if p.strip())
+    errs = [r["err"] for r in results if r["err"]]
+    ctc = {"words": words_out, "diarization": diar_out, "error": "; ".join(errs) or None}
+    return text, ctc, dur
+
+
+def _voices_payload():
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": BASE_ID,
+                "object": "voice",
+                "task": "stt",
+                "sample_rate": 16000,
+                "languages": list(LANGUAGES),
+                "streaming": True,
+                "engine": ENGINE,
+                "version": VERSION,
+            },
+            {
+                "id": SPK_ID,
+                "object": "voice",
+                "task": "stt",
+                "sample_rate": 16000,
+                "languages": list(LANGUAGES),
+                "streaming": True,
+                "engine": ENGINE,
+                "version": VERSION,
+            },
+        ],
+    }
+
+
+def _request_body(spk, language, ctx_terms, b64, stream):
+    lang = language  # already resolved by caller to a display name or 'as spoken'
+    return {
+        "model": SERVED,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": _prompt(spk, lang, ctx_terms)},
+                    {"type": "audio_url", "audio_url": {"url": f"data:audio/wav;base64,{b64}"}},
+                ],
+            }
+        ],
+        "temperature": 0,
+        "max_tokens": MAX_TOKENS,
+        "chat_template_kwargs": {"enable_thinking": False},
+        "skip_special_tokens": False,
+        "stream": bool(stream),
+    }
+
+
+def _engine_transcribe(spk, language, ctx_terms, audio_b64, dur_s):
+    body = _request_body(spk, language, ctx_terms, audio_b64, False)
+    if spk:
+        body["mm_processor_kwargs"] = {"capture_ctc_timestamps": True}
+    with _post_json("/v1/chat/completions", body) as r:
+        resp = json.loads(r.read())
+    text = (resp.get("choices", [{}])[0].get("message", {}) or {}).get("content", "")
+    ctc = resp.get("ctc_timestamps")
+    return text, ctc, dur_s
+
+
+def _engine_stream(spk, language, ctx_terms, audio_b64, dur_s):
+    body = _request_body(spk, language, ctx_terms, audio_b64, True)
+    if spk:
+        body["mm_processor_kwargs"] = {"capture_ctc_timestamps": True}
+    full = ""
+    ctc = None
+    with _post_json("/v1/chat/completions", body) as r:
+        for raw in r:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            try:
+                obj = json.loads(payload)
+            except ValueError:
+                continue
+            delta = ""
+            try:
+                delta = obj["choices"][0].get("delta", {}).get("content") or ""
+            except (KeyError, IndexError, TypeError):
+                delta = ""
+            ctc = obj.get("ctc_timestamps", ctc)
+            if delta:
+                full += delta
+                yield {"text": full}
+    # one final emission (text + duration) so clients always get a closing frame
+    yield {"text": full, "duration": round(dur_s, 3), "__final__": True}
+    # caller may peek ctc from the closure-less dict we return via the generator
+    # (see _engine_stream_full)
+    # NOTE: keep streaming simple — ctc is delivered with the final frame only
+    # for the non-streaming path; stream clients see text deltas + final.
+
+
+def _json_response(handler, code, obj):
+    body = json.dumps(obj).encode()
+    handler.send_response(code)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _fail(self, code, msg):
+        _json_response(self, code, {"error": {"message": msg, "type": "invalid_request_error"}})
+
+    def _auth_ok(self):
+        tok = os.environ.get("VOICE_API_TOKEN")
+        if not tok:
+            return True
+        return self.headers.get("Authorization", "") == f"Bearer {tok}"
+
+    def _auth_check(self):
+        p = self.path.split("?")[0]
+        if p == "/health":
+            return True  # orchestrator healthchecks cannot send the token
+        if self._auth_ok():
+            return True
+        _json_response(self, 401, {"error": {"message": "invalid or missing bearer token",
+                                             "type": "authentication_error"}})
+        return False
+
+    def do_GET(self):
+        if not self._auth_check():
+            return
+        p = self.path.split("?")[0]
+        if p == "/health":
+            code, _ = _get_json("/health")
+            _json_response(self, 200, {
+                "status": "ok" if code else "degraded",
+                "engine": ENGINE,
+                "version": VERSION,
+                "model": SERVED,
+                "variant": VARIANT,
+                "backend": "up" if code else "down",
+                "backend_port": BACKEND.rsplit(":", 1)[-1],
+            })
+        elif p in ("/v1/voices", "/v1/models"):
+            _json_response(self, 200, _voices_payload())
+        else:
+            _json_response(self, 404, {"error": {"message": "not found"}})
+
+    def _sse(self, sr, pcm_dur_s, spk, language, ctx_terms, b64):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        def evt(name, obj):
+            b = f"event: {name}\ndata: {json.dumps(obj)}\n\n".encode()
+            self.wfile.write(f"{len(b):x}\r\n".encode() + b + b"\r\n")
+            self.wfile.flush()
+
+        try:
+            with _LOCK:
+                for obj in _engine_stream(spk, language, ctx_terms, b64, pcm_dur_s):
+                    if obj.get("__final__"):
+                        evt("final", {"text": obj["text"], "duration": obj["duration"]})
+                    else:
+                        evt("partial", {"text": obj["text"]})
+            self.wfile.write(b"0\r\n\r\n")
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
+    def do_POST(self):
+        if not self._auth_check():
+            return
+        path, _, query = self.path.partition("?")
+        qv = {k: v for k, _, v in (seg.partition("=") for seg in query.split("&") if seg)}
+        want_stream = qv.get("stream", "").lower() in ("true", "1")
+        if path != "/v1/audio/transcriptions":
+            _json_response(self, 404, {"error": {"message": "not found"}})
+            return
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length)
+        ct = self.headers.get("Content-Type", "")
+        fmt, model, language, ctx_terms = "json", None, "", ""
+        if "multipart/form-data" in ct:
+            fields, files = _multipart(body, ct)
+            wav = files.get("file")
+            if wav is None:
+                self._fail(400, "missing required field 'file'")
+                return
+            model = fields.get("model") or model
+            fmt = fields.get("response_format") or "json"
+            language = fields.get("language") or language
+            ctx_terms = fields.get("prompt") or ctx_terms
+            want_stream = want_stream or fields.get("stream", "").lower() in ("true", "1")
+        else:
+            wav = body  # raw WAV body fallback
+        if fmt not in ("json", "text", "verbose_json"):
+            self._fail(400, "response_format must be json, text or verbose_json")
+            return
+        if not model:
+            model = BASE_ID  # single-model default: plain voice
+        if model not in VOICE_IDS:
+            self._fail(400, f"unknown model {model!r}; supported: [{VOICE_IDS[0]!r}, {VOICE_IDS[1]!r}]")
+            return
+        spk = model.endswith("-spk")
+        try:
+            samples, dur_s = _load_pcm16k(wav)
+        except (ValueError, wave.Error, EOFError) as e:
+            self._fail(400, str(e))
+            return
+
+        if dur_s > CHUNK_THRESHOLD_S:
+            try:
+                with _LOCK:
+                    text, ctc, dur = _chunked_transcribe(spk, language, ctx_terms, samples, dur_s)
+            except Exception as e:
+                self._json_error(500, e)
+                return
+            if want_stream:
+                self._sse_final(dur, text)
+            else:
+                self._emit_result(fmt, spk, text, ctc, dur)
+            return
+
+        b64, dur_s = _wav_b64(samples)
+        if want_stream:
+            try:
+                self._sse(None, dur_s, spk, language, ctx_terms, b64)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+            return
+
+        try:
+            with _LOCK:
+                text, ctc, dur = _engine_transcribe(spk, language, ctx_terms, b64, dur_s)
+        except Exception as e:
+            self._json_error(500, e)
+            return
+        self._emit_result(fmt, spk, text, ctc, dur)
+
+    def _emit_result(self, fmt, spk, text, ctc, dur):
+        text = (text or "").strip()
+        if fmt == "text":
+            payload = text.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if fmt == "verbose_json":
+            out = {"task": "transcribe", "text": text, "duration": dur}
+            if spk:
+                if ctc:
+                    words = ctc.get("words") or []
+                    if words:
+                        out["words"] = words
+                    if ctc.get("diarization"):
+                        out["diarization"] = ctc["diarization"]
+                    if ctc.get("speaker_tag_to_diarization_speaker"):
+                        out["speaker_tag_to_diarization_speaker"] = ctc["speaker_tag_to_diarization_speaker"]
+                    if ctc.get("error"):
+                        out["ctc_error"] = ctc["error"]
+                out["segments"] = _segments_from_tags(text)
+            _json_response(self, 200, out)
+            return
+        _json_response(self, 200, {"text": text})
+
+    def _sse_final(self, dur, text):
+        """chunked+stream: no incremental deltas — one final frame after all chunks"""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        b = f"event: final\ndata: {json.dumps({'text': text, 'duration': round(dur, 3)})}\n\n".encode()
+        self.wfile.write(f"{len(b):x}\r\n".encode() + b + b"\r\n")
+        self.wfile.write(b"0\r\n\r\n")
+
+    def _json_error(self, code, e):
+        msg = str(e)
+        if isinstance(e, urllib.error.HTTPError):
+            try:
+                msg = e.read().decode("utf-8", "replace")[:400]
+            except Exception:
+                pass
+        elif isinstance(e, urllib.error.URLError) or isinstance(e, ConnectionError):
+            msg = "vLLM backend unavailable (check the entrypoint logs)"
+        _json_response(self, code, {"error": {"message": msg[:300]}})
+
+
+def _serve():
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+
+    def _stop(*_a):
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    print(f"[voice-server] vLLM backend {BACKEND} | voices: {VOICE_IDS[0]}, {VOICE_IDS[1]} | port {PORT}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    _serve()
