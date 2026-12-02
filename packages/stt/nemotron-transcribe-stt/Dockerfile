@@ -71,7 +71,7 @@ RUN python3 -m pip install --no-cache-dir \
 # resemblyzer's d-vector encoder ships its weights in the wheel, runs on CPU at
 # request time; webrtcvad needs cc (above). Absent wheel -> adapter degrades to
 # co-occurrence-only merge, never fatal.
-RUN python3 -m pip install --no-cache-dir resemblyzer
+RUN python3 -m pip install --no-cache-dir "resemblyzer==0.1.4"  # latest, weights in wheel
 # The integration wheel is pure python; its <3.14 pin is conservative metadata.
 # It is required only by the training-side import chain (nemo.lightning.callback_group);
 # inference never runs telemetry. Installed for import honesty.

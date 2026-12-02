@@ -272,7 +272,8 @@ EMB_ACCEPT = float(os.environ.get("NEMOTRANSCRIBE_EMB_ACCEPT", "0.50"))
 EMB_MIN_S = 1.2  # shortest segment eligible for embedding
 
 _EMBEDDER = None
-_EMBEDDER_DONE = False
+_EMBEDDER_DONE = False  # latch is safe: the sole call site sits under the request lock
+_EMB_FAILS = 0
 
 
 def _embedder():
@@ -301,6 +302,8 @@ def _embedder():
 def _label_centroid(embed, samples, segs, lo, hi):
     """mean embedding of one label's diar segments — seam window first, whole
     chunk as fallback; None when too little clean speech"""
+    global _EMB_FAILS
+    segs = sorted(segs, key=lambda s: s["end"] - s["start"], reverse=True)[:24]
     windows = [(lo, hi)] if hi - lo > 2 * EMB_MIN_S else []
     windows.append((-1.0, 1e9))
     for wlo, whi in windows:
@@ -313,6 +316,10 @@ def _label_centroid(embed, samples, segs, lo, hi):
             try:
                 v = np.asarray(embed(samples[i0:i1]), dtype=np.float32)
             except Exception:
+                _EMB_FAILS += 1
+                if _EMB_FAILS == 1:  # degrade loudly once, then stay quiet
+                    print("[voice-server] speaker-embed errors; verification "
+                          "degraded to co-occurrence margins", flush=True)
                 continue
             n = float(np.linalg.norm(v))
             if n > 0 and np.isfinite(v).all():
@@ -425,8 +432,10 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
                     continue
                 cooc[lb] = lc
                 used.add(lc)
-            for lb, (lc, w) in top.items():  # unambiguous iff clear winner >= 2x
-                strong[lb] = w >= 1.0 and w >= 2 * second.get(lb, 0.0)
+            for lb, (lc, w) in top.items():
+                # unambiguous iff the pair the greedy ASSIGNED is the clear winner
+                strong[lb] = (cooc.get(lb) == lc and w >= 1.0
+                              and w >= 2 * second.get(lb, 0.0))
         emb = _emb_map(embed, samples, prev, cur, canon[i - 1], lo, hi)
         labs = _chunk_labels(cur)
         # one-to-one assignment, strongest evidence first: unambiguous co-occurrence
