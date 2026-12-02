@@ -299,40 +299,37 @@ def _embedder():
     return _EMBEDDER
 
 
-def _label_centroid(embed, samples, segs, lo, hi):
-    """mean embedding of one label's diar segments — seam window first, whole
-    chunk as fallback; None when too little clean speech"""
+def _label_centroid(embed, samples, segs):
+    """mean embedding of one label's diar segments across the WHOLE chunk
+    (symmetric both sides of the seam — silence-placed seams leave the literal
+    overlap window speech-starved); None when too little clean speech"""
     global _EMB_FAILS
     segs = sorted(segs, key=lambda s: s["end"] - s["start"], reverse=True)[:24]
-    windows = [(lo, hi)] if hi - lo > 2 * EMB_MIN_S else []
-    windows.append((-1.0, 1e9))
-    for wlo, whi in windows:
-        vecs = []
-        for s in segs:
-            a, b = max(s["start"], wlo), min(s["end"], whi)
-            i0, i1 = max(0, int(a * 16000)), int(b * 16000)
-            if (i1 - i0) / 16000.0 < EMB_MIN_S:
-                continue
-            try:
-                v = np.asarray(embed(samples[i0:i1]), dtype=np.float32)
-            except Exception:
-                _EMB_FAILS += 1
-                if _EMB_FAILS == 1:  # degrade loudly once, then stay quiet
-                    print("[voice-server] speaker-embed errors; verification "
-                          "degraded to co-occurrence margins", flush=True)
-                continue
-            n = float(np.linalg.norm(v))
-            if n > 0 and np.isfinite(v).all():
-                vecs.append(v / n)
-        if vecs:
-            m = np.mean(vecs, axis=0)
-            return m / (np.linalg.norm(m) or 1.0)
-    return None
+    vecs = []
+    for s in segs:
+        i0, i1 = max(0, int(s["start"] * 16000)), int(s["end"] * 16000)
+        if (i1 - i0) / 16000.0 < EMB_MIN_S:
+            continue
+        try:
+            v = np.asarray(embed(samples[i0:i1]), dtype=np.float32)
+        except Exception:
+            _EMB_FAILS += 1
+            if _EMB_FAILS == 1:  # degrade loudly once, then stay quiet
+                print("[voice-server] speaker-embed errors; verification "
+                      "degraded to co-occurrence margins", flush=True)
+            continue
+        n = float(np.linalg.norm(v))
+        if n > 0 and np.isfinite(v).all():
+            vecs.append(v / n)
+    if not vecs:
+        return None
+    m = np.mean(vecs, axis=0)
+    return m / (np.linalg.norm(m) or 1.0)
 
 
-def _emb_map(embed, samples, prev, cur, canon_prev, lo, hi):
-    """local label -> canonical, greedy mutual-best centroid cosine in the seam;
-    {} when no embedder (caller falls back to pure co-occurrence)"""
+def _emb_map(embed, samples, prev, cur, canon_prev):
+    """local label -> canonical, greedy mutual-best centroid cosine over the
+    whole-chunk speech; {} when no embedder (co-occurrence stands alone)"""
     if embed is None:
         return {}
     prev_by, cur_by = {}, {}
@@ -342,11 +339,11 @@ def _emb_map(embed, samples, prev, cur, canon_prev, lo, hi):
         cur_by.setdefault(s["speaker"], []).append(s)
     cent_prev, cent_cur = {}, {}
     for lab, segs in prev_by.items():
-        v = _label_centroid(embed, samples, segs, lo, hi)
+        v = _label_centroid(embed, samples, segs)
         if v is not None:
             cent_prev[lab] = v
     for lb, segs in cur_by.items():
-        v = _label_centroid(embed, samples, segs, lo, hi)
+        v = _label_centroid(embed, samples, segs)
         if v is not None:
             cent_cur[lb] = v
     pairs = []
@@ -436,19 +433,21 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
                 # unambiguous iff the pair the greedy ASSIGNED is the clear winner
                 strong[lb] = (cooc.get(lb) == lc and w >= 1.0
                               and w >= 2 * second.get(lb, 0.0))
-        emb = _emb_map(embed, samples, prev, cur, canon[i - 1], lo, hi)
+        emb = _emb_map(embed, samples, prev, cur, canon[i - 1])
         labs = _chunk_labels(cur)
-        # one-to-one assignment, strongest evidence first: unambiguous co-occurrence
-        # > embedding cosine > plain co-occurrence (collision-free by construction)
+        # one-to-one assignment, strongest evidence first: same-instant word
+        # co-occurrence is physical co-presence (can't mislead), so it outranks
+        # embeddings; emb only arbitrates labels with NO co-occurring words —
+        # exactly where silence-placed seams starve the overlap. Collision-free.
         cand = []
         for lb in labs:
             c, e = cooc.get(lb), emb.get(lb)
             if c is not None and strong.get(lb):
                 cand.append((3, lb, c))
-            if e is not None:
-                cand.append((2, lb, e))
             if c is not None:
-                cand.append((1, lb, c))
+                cand.append((2, lb, c))
+            if e is not None:
+                cand.append((1, lb, e))
         mapping, taken = {}, set()
         for _pri, lb, lc in sorted(cand, key=lambda t: -t[0]):
             if lb in mapping or lc in taken:
