@@ -16,7 +16,10 @@ SERVED="${NEMOTRANSCRIBE_SERVED_MODEL:-nemotron-3.5-transcribe-${VARIANT}}"
 VLLM_PORT="${NEMOTRANSCRIBE_VLLM_PORT:-8001}"
 GPU_UTIL="${NEMOTRANSCRIBE_GPU_MEM_UTIL:-0.85}"
 MAX_MODEL_LEN="${NEMOTRANSCRIBE_MAX_MODEL_LEN:-65536}"
-MAX_BATCHED="${NEMOTRANSCRIBE_MAX_BATCHED_TOKENS:-4096}"
+MAX_BATCHED="${NEMOTRANSCRIBE_MAX_BATCHED_TOKENS:-40960}"
+# ^^ >= the largest chunk's audio-embed count (seconds/0.08) — the vLLM #68203
+# encoder-budget wedge; 40960 covers the 3000 s default chunk (37.5 k embeds).
+# Keep --encoder-cache-size at this default (cache ABOVE mnbt = #65534 trap).
 ENCODER_CACHE="${NEMOTRANSCRIBE_ENCODER_CACHE:-}"
 MAX_SEQS="${NEMOTRANSCRIBE_MAX_SEQS:-64}"
 if [ "$VARIANT" = "nvfp4" ]; then

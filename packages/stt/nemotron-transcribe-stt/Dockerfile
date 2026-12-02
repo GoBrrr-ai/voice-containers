@@ -21,6 +21,11 @@
 # DECOUPLING CONTRACT: BASE_IMAGE is the only external artifact reference —
 # override it with any vLLM>=0.33 aarch64 image carrying sm_110(+sm_87) kernels.
 # =============================================================================
+# Pin matrix (task/wiki/sources/vllm-pin-matrix-035rc0-encoder-fixes.md): this dev
+# base works (chunks <=25 min proven; 50 min = mnbt>=40960 per #68203 math). The
+# sanctioned upgrade is a mjolnir rebuild on PyPI vllm==0.34.0 (aarch64/cu130,
+# torch==2.14) + cherry vllm#68204 (1-file, clean) — NOT 0.35.0rc0 (no release/
+# PyPI, cu132 dev-alias, #68204 absent); re-evaluate at 0.35.0 final.
 ARG BASE_IMAGE=narandill/mjolnir-vllm:v0.35.0rc0.dev
 
 # --- runtime deps: NeMo Speech (plugin entry point + pip-registered deps) ----
@@ -29,7 +34,7 @@ ARG BASE_IMAGE=narandill/mjolnir-vllm:v0.35.0rc0.dev
 # Thor-patched vLLM build stays untouched.
 FROM ${BASE_IMAGE}
 ARG NEMO_SPEECH_REV=cbc617bb94a31451fe0a3503741e2a8e7568ff22
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl \
+RUN apt-get update && apt-get install -y --no-install-recommends git gcc ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 # Serving needs the plugin's real import chain (nemo.collections.speechlm2.models
 # pulls lightning/lhotse/peft/...) — the `asr`/`core` extras drag in
@@ -62,6 +67,11 @@ RUN python3 -m pip install --no-cache-dir \
     "pandas" \
     "av==19.0.2" \
     "opencv-python-headless==5.0.0.93"
+# Cross-chunk speaker-embedding verification (adapter, NEMOTRANSCRIBE_SPK_EMBED):
+# resemblyzer's d-vector encoder ships its weights in the wheel, runs on CPU at
+# request time; webrtcvad needs cc (above). Absent wheel -> adapter degrades to
+# co-occurrence-only merge, never fatal.
+RUN python3 -m pip install --no-cache-dir resemblyzer
 # The integration wheel is pure python; its <3.14 pin is conservative metadata.
 # It is required only by the training-side import chain (nemo.lightning.callback_group);
 # inference never runs telemetry. Installed for import honesty.

@@ -129,22 +129,34 @@ License: OpenMDW-1.1 (weights), Apache-2.0 (vLLM/torch), BSD-3-Clause (Nemo proc
 
 The adapter transparently chunks long audio: requests above
 `NEMOTRANSCRIBE_CHUNK_THRESHOLD_S` (default 1800 s) are split into
-~`NEMOTRANSCRIBE_CHUNK_LEN_S` (default 1500 s) chunks with 60 s seams, each
-transcribed separately, and per-chunk `<spk:N>` labels reconciled by
-same-instant word co-occurrence in the overlaps (a word pair spoken at the
-same instant in the seam is the same voice; chains build the global labels).
+~`NEMOTRANSCRIBE_CHUNK_LEN_S` (default 3000 s) chunks with
+`NEMOTRANSCRIBE_CHUNK_OVERLAP_S` (default 10 s) seams placed inside long
+silences, each transcribed separately, and per-chunk `<spk:N>` labels
+reconciled across seams by same-instant word co-occurrence (primary evidence)
+**verified by speaker embeddings**: per-label d-vector centroids (resemblyzer,
+CPU) from the diarized segments on both sides of every seam — cosine decides
+ambiguous co-occurrence margins and labels with no co-occurring words
+(`NEMOTRANSCRIBE_SPK_EMBED=off` disables; absent wheel degrades gracefully).
 The response shape is identical to the single-shot path (text with global
 `<spk:N>` tags, `words`, `diarization`, `segments`); one failed chunk is
 retried once, then the request 500s with the chunk index. The client sees one
 request and one coherent result — no manual chunking needed.
 
+Seam tuning: `NEMOTRANSCRIBE_EMB_ACCEPT` (default 0.50) is the centroid-cosine
+acceptance level. Vendor long-form eval chunks this model at 55 min / 5 s
+overlap and documents a 1 h / 65 536-token trained envelope — keep chunks
+≤ ~50 min and never widen them past the model card's envelope.
+
 Set `NEMOTRANSCRIBE_CHUNK_THRESHOLD_S=0` to force chunking always (useful for
 tests); stream mode on long audio returns a single final SSE frame after all
 chunks complete (no incremental deltas).
 
-Context math for very long single items: 74 min ≈ 55.5k embedding tokens —
-keep `NEMOTRANSCRIBE_MAX_MODEL_LEN` ≥ prompt+max_tokens and
-`NEMOTRANSCRIBE_ENCODER_CACHE` ≥ the largest chunk's embed count.
+Encoder-budget math (the vLLM #68203 hang class): keep
+`NEMOTRANSCRIBE_MAX_BATCHED_TOKENS` ≥ the largest chunk's audio-embedding
+count (seconds / 0.08 — the entrypoint default 40960 covers a 50-min chunk)
+and do NOT raise `NEMOTRANSCRIBE_ENCODER_CACHE` above it; keep
+`NEMOTRANSCRIBE_MAX_MODEL_LEN` ≥ prompt + max_tokens (65 536 default equals
+the model card's trained envelope).
 
 ### Why not one big request? (validated 2026-12-02)
 

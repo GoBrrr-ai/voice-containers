@@ -56,13 +56,15 @@ MAX_TOKENS = int(os.environ.get("NEMOTRANSCRIBE_MAX_TOKENS", "20000"))
 BACKEND_TIMEOUT = int(os.environ.get("NEMOTRANSCRIBE_BACKEND_TIMEOUT_S", "3600"))
 
 # Long-audio chunking: above THRESHOLD the adapter splits the WAV into ~LEN s chunks
-# (OVERLAP s seam), transcribes each, and reconciles per-chunk <spk:N> labels by
-# same-instant word co-occurrence in the overlaps (earlier chunk owns the seam).
-# Rationale: the 74-min single-shot wedges the 0.34 dev scheduler (see task/diarization);
-# ~25-min chunks are the proven regime. 0 disables chunking.
+# (OVERLAP s seam, placed inside long silences), transcribes each, and reconciles
+# per-chunk <spk:N> labels by word co-occurrence + speaker-embedding verification.
+# Rationale: the 74-min single-shot wedges the 0.34 scheduler's mm encoder budget
+# (vLLM #68203 class; task/wiki/sources/vllm-pin-matrix-035rc0-encoder-fixes.md) —
+# keep NEMOTRANSCRIBE_MAX_BATCHED_TOKENS >= chunk_s/0.08 embeds (50 min ≈ 37.5k).
+# 0 disables chunking.
 CHUNK_THRESHOLD_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_THRESHOLD_S", "1800"))
-CHUNK_LEN_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_LEN_S", "1500"))
-CHUNK_OVERLAP_S = 60
+CHUNK_LEN_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_LEN_S", "3000"))
+CHUNK_OVERLAP_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_OVERLAP_S", "10"))
 
 LANGUAGES = {
     "cs": "Czech", "nl": "Dutch", "en": "English", "fr": "French", "de": "German",
@@ -244,7 +246,8 @@ def _chunk_bounds(dur, samples=None):
     while start < dur - 1e-6:
         end = min(start + CHUNK_LEN_S, dur)
         if end < dur - 1e-6 and qmask is not None:
-            mid = _quiet_mid(qmask, start + step * 0.7, start + step * 1.12)
+            hi = min(start + step * 1.12, start + CHUNK_LEN_S)  # hard cap: CHUNK_LEN
+            mid = _quiet_mid(qmask, start + step * 0.7, hi)
             if mid is not None and mid > start + step * 0.5 and mid < dur - 30:
                 end = float(mid)
         bounds.append((start, end))
@@ -256,6 +259,100 @@ def _chunk_bounds(dur, samples=None):
 
 def _chunk_labels(res):
     return {w["speaker"] for w in res["words"]} | {s["speaker"] for s in res["diar"]}
+
+
+# --- cross-chunk label verification by speaker embeddings --------------------
+# Word co-occurrence in the seam remains the primary merge evidence. A speaker
+# embedder additionally adjudicates: ambiguous co-occurrence margins and labels
+# with no co-occurring words are resolved by centroid cosine over the seam
+# (whisperX-style embedding linking). Best effort — any failure just disables
+# verification and the co-occurrence path stands alone.
+SPK_EMBED_MODE = os.environ.get("NEMOTRANSCRIBE_SPK_EMBED", "auto")  # auto|off
+EMB_ACCEPT = float(os.environ.get("NEMOTRANSCRIBE_EMB_ACCEPT", "0.50"))
+EMB_MIN_S = 1.2  # shortest segment eligible for embedding
+
+_EMBEDDER = None
+_EMBEDDER_DONE = False
+
+
+def _embedder():
+    """lazy pcm16k-mono -> L2-normalized speaker vector; None if unavailable"""
+    global _EMBEDDER, _EMBEDDER_DONE
+    if not _EMBEDDER_DONE:
+        _EMBEDDER_DONE = True
+        if SPK_EMBED_MODE != "off":
+            try:
+                from resemblyzer import VoiceEncoder  # d-vector weights bundled
+
+                enc = VoiceEncoder("cpu")  # never the GPU: inference co-tenancy
+
+                def _emb(pcm):
+                    return enc.embed_utterance(pcm.astype(np.float32) / 32768.0)
+
+                _EMBEDDER = _emb
+                print("[voice-server] seam verification: resemblyzer d-vector (cpu)",
+                      flush=True)
+            except Exception as e:
+                print(f"[voice-server] speaker embeddings unavailable ({e}); "
+                      "seam merge = word co-occurrence only", flush=True)
+    return _EMBEDDER
+
+
+def _label_centroid(embed, samples, segs, lo, hi):
+    """mean embedding of one label's diar segments — seam window first, whole
+    chunk as fallback; None when too little clean speech"""
+    windows = [(lo, hi)] if hi - lo > 2 * EMB_MIN_S else []
+    windows.append((-1.0, 1e9))
+    for wlo, whi in windows:
+        vecs = []
+        for s in segs:
+            a, b = max(s["start"], wlo), min(s["end"], whi)
+            i0, i1 = max(0, int(a * 16000)), int(b * 16000)
+            if (i1 - i0) / 16000.0 < EMB_MIN_S:
+                continue
+            try:
+                v = np.asarray(embed(samples[i0:i1]), dtype=np.float32)
+            except Exception:
+                continue
+            n = float(np.linalg.norm(v))
+            if n > 0 and np.isfinite(v).all():
+                vecs.append(v / n)
+        if vecs:
+            m = np.mean(vecs, axis=0)
+            return m / (np.linalg.norm(m) or 1.0)
+    return None
+
+
+def _emb_map(embed, samples, prev, cur, canon_prev, lo, hi):
+    """local label -> canonical, greedy mutual-best centroid cosine in the seam;
+    {} when no embedder (caller falls back to pure co-occurrence)"""
+    if embed is None:
+        return {}
+    prev_by, cur_by = {}, {}
+    for s in prev["diar"]:
+        prev_by.setdefault(canon_prev.get(s["speaker"], s["speaker"]), []).append(s)
+    for s in cur["diar"]:
+        cur_by.setdefault(s["speaker"], []).append(s)
+    cent_prev, cent_cur = {}, {}
+    for lab, segs in prev_by.items():
+        v = _label_centroid(embed, samples, segs, lo, hi)
+        if v is not None:
+            cent_prev[lab] = v
+    for lb, segs in cur_by.items():
+        v = _label_centroid(embed, samples, segs, lo, hi)
+        if v is not None:
+            cent_cur[lb] = v
+    pairs = []
+    for lc, e1 in cent_prev.items():
+        for lb, e2 in cent_cur.items():
+            pairs.append((float(np.dot(e1, e2)), lc, lb))
+    mapping, used = {}, set()
+    for cos, lc, lb in sorted(pairs, key=lambda t: -t[0]):
+        if cos < EMB_ACCEPT or lb in mapping or lc in used:
+            continue
+        mapping[lb] = lc
+        used.add(lc)
+    return mapping
 
 
 def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
@@ -296,12 +393,17 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
         err = f"chunk {i}: {ctc['error']}" if (ctc and ctc.get("error")) else None
         results.append({"a": a, "b": b, "words": words, "diar": diar, "text": text, "err": err})
 
-    # label reconciliation: chunk 0 is canonical; each seam maps local->canonical
+    # label reconciliation: chunk 0 is canonical; each seam maps local->canonical.
+    # Primary evidence: same-instant word co-occurrence. The speaker embedder, when
+    # available, confirms clear calls and decides ambiguous/unmapped ones; a 2+2
+    # label seam with a single assignment is completed by elimination.
+    embed = _embedder()
     canon = [{lab: lab for lab in _chunk_labels(results[0])}]
     for i in range(1, len(results)):
         prev, cur = results[i - 1], results[i]
         lo, hi = cur["a"], prev["b"]
-        mapping = {}
+        cooc, strong = {}, {}
+        used = set()
         if hi - lo > 1.0:
             score = {}
             for wa in prev["words"]:
@@ -311,22 +413,56 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
                     if o > 0.2 and max(wa["start"], wb["start"]) < hi and min(wa["end"], wb["end"]) > lo:
                         key = (la_c, wb["speaker"])
                         score[key] = score.get(key, 0.0) + o
-            used = set()
+            top, second = {}, {}
+            for (lc, lb), w in score.items():
+                if lb not in top or w > top[lb][1]:
+                    second[lb] = top.get(lb, (None, 0.0))[1]
+                    top[lb] = (lc, w)
+                elif w > second.get(lb, 0.0):
+                    second[lb] = w
             for (lc, lb), wgt in sorted(score.items(), key=lambda kv: -kv[1]):
-                if lb in mapping or lc in used:
+                if lb in cooc or lc in used:
                     continue
-                mapping[lb] = lc
+                cooc[lb] = lc
                 used.add(lc)
+            for lb, (lc, w) in top.items():  # unambiguous iff clear winner >= 2x
+                strong[lb] = w >= 1.0 and w >= 2 * second.get(lb, 0.0)
+        emb = _emb_map(embed, samples, prev, cur, canon[i - 1], lo, hi)
+        labs = _chunk_labels(cur)
+        # one-to-one assignment, strongest evidence first: unambiguous co-occurrence
+        # > embedding cosine > plain co-occurrence (collision-free by construction)
+        cand = []
+        for lb in labs:
+            c, e = cooc.get(lb), emb.get(lb)
+            if c is not None and strong.get(lb):
+                cand.append((3, lb, c))
+            if e is not None:
+                cand.append((2, lb, e))
+            if c is not None:
+                cand.append((1, lb, c))
+        mapping, taken = {}, set()
+        for _pri, lb, lc in sorted(cand, key=lambda t: -t[0]):
+            if lb in mapping or lc in taken:
+                continue
+            mapping[lb] = lc
+            taken.add(lc)
+        for lb in labs:
+            mapping.setdefault(lb, None)
         prev_canon = {canon[i - 1][l] for l in _chunk_labels(prev)}
-        if len(_chunk_labels(cur)) == 2 and len(prev_canon) == 2 and len(used) == 1:
-            rest = prev_canon - used
+        filled = {v for v in mapping.values() if v is not None}
+        if len(labs) == 2 and len(prev_canon) == 2 and len(filled) == 1:
+            rest = prev_canon - filled
             if len(rest) == 1:
-                for lab in _chunk_labels(cur):
-                    mapping.setdefault(lab, next(iter(rest)))
-        for lab in _chunk_labels(cur):
-            mapping.setdefault(lab, lab)  # unseen label: keep local (least surprise)
+                for lb in labs:
+                    if mapping[lb] is None:
+                        mapping[lb] = next(iter(rest))
+        for lb in labs:
+            mapping[lb] = mapping[lb] or lb  # unseen label: keep local (least surprise)
         canon.append(mapping)
-        print(f"[voice-server] chunk {i} labels {sorted(_chunk_labels(cur))} -> {mapping}", flush=True)
+        msg = f"[voice-server] chunk {i} labels {sorted(labs)} -> {mapping}"
+        if emb:
+            msg += f" | emb-verified {emb}"
+        print(msg, flush=True)
 
     words_out, diar_out = [], []
     for i, r in enumerate(results):
