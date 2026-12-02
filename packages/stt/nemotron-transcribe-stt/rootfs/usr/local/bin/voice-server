@@ -60,11 +60,17 @@ BACKEND_TIMEOUT = int(os.environ.get("NEMOTRANSCRIBE_BACKEND_TIMEOUT_S", "3600")
 # per-chunk <spk:N> labels by word co-occurrence + speaker-embedding verification.
 # Rationale: the 74-min single-shot wedges the 0.34 scheduler's mm encoder budget
 # (vLLM #68203 class; task/wiki/sources/vllm-pin-matrix-035rc0-encoder-fixes.md) —
-# keep NEMOTRANSCRIBE_MAX_BATCHED_TOKENS >= chunk_s/0.08 embeds (50 min ≈ 37.5k).
-# 0 disables chunking.
+# keep NEMOTRANSCRIBE_MAX_BATCHED_TOKENS >= chunk_s/0.08 embeds. Chunk geometry,
+# A/B on the E.ON reference (2026-12-12): 4x25 min stable (95.7% bin agreement);
+# 2x50 min drifts per-chunk diarization labels — optimal permutation moves run to
+# run (60-69%) — the 50-min regime stays available via CHUNK_LEN_S=3000.
+# Overlap note (empirical, 2026-12-12): seams sit inside long silences, so the
+# overlap must reach back PAST the silence into real speech — 10 s covers only
+# silence => word co-occurrence starves and label verification coin-flips;
+# 60 s feeds it (E.ON: 97.6% vs 69% bin agreement). 0 disables chunking.
 CHUNK_THRESHOLD_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_THRESHOLD_S", "1800"))
-CHUNK_LEN_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_LEN_S", "3000"))
-CHUNK_OVERLAP_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_OVERLAP_S", "10"))
+CHUNK_LEN_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_LEN_S", "1500"))
+CHUNK_OVERLAP_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_OVERLAP_S", "60"))
 
 LANGUAGES = {
     "cs": "Czech", "nl": "Dutch", "en": "English", "fr": "French", "de": "German",

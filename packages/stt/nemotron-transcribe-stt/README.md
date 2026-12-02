@@ -129,8 +129,9 @@ License: OpenMDW-1.1 (weights), Apache-2.0 (vLLM/torch), BSD-3-Clause (Nemo proc
 
 The adapter transparently chunks long audio: requests above
 `NEMOTRANSCRIBE_CHUNK_THRESHOLD_S` (default 1800 s) are split into
-~`NEMOTRANSCRIBE_CHUNK_LEN_S` (default 3000 s) chunks with
-`NEMOTRANSCRIBE_CHUNK_OVERLAP_S` (default 10 s) seams placed inside long
+~`NEMOTRANSCRIBE_CHUNK_LEN_S` (default 1500 s; 3000 = 50-min regime, see
+below) chunks with `NEMOTRANSCRIBE_CHUNK_OVERLAP_S` (default 60 s) seams
+placed inside long
 silences, each transcribed separately, and per-chunk `<spk:N>` labels
 reconciled across seams by same-instant word co-occurrence (primary evidence)
 **verified by speaker embeddings**: per-label d-vector centroids (resemblyzer,
@@ -145,7 +146,10 @@ request and one coherent result — no manual chunking needed.
 Seam tuning: `NEMOTRANSCRIBE_EMB_ACCEPT` (default 0.50) is the centroid-cosine
 acceptance level. Vendor long-form eval chunks this model at 55 min / 5 s
 overlap and documents a 1 h / 65 536-token trained envelope — keep chunks
-≤ ~50 min and never widen them past the model card's envelope.
+≤ ~50 min and never widen them past the model card's envelope. A/B on the
+reference call: 4×25 min diarizes stably (95.7 % bin agreement); 2×50 min
+drifts per-chunk speaker labels run-to-run (60–69 %) — hence the 25 min
+default, with `NEMOTRANSCRIBE_CHUNK_LEN_S=3000` for the 50-min regime.
 
 Set `NEMOTRANSCRIBE_CHUNK_THRESHOLD_S=0` to force chunking always (useful for
 tests); stream mode on long audio returns a single final SSE frame after all
