@@ -51,7 +51,15 @@ RUN if [ -f /usr/local/cuda/lib64/stubs/libcuda.so ]; then \
 # Frozen FindCUDA cannot parse two-digit majors ("11.0" -> Unknown CUDA
 # Architecture Name, upstream issue #2082): keep the dotted list single-digit
 # and inject Thor's sm_110 via explicit -gencode flags.
-RUN git clone --depth 1 --branch "${CTRANSLATE2_REF}" --recursive \
+# Optional GitHub token via BuildKit secret (--secret id=ghtoken,env=...):
+# some networks 401 anonymous git clones; the helper no-ops to anonymous when
+# the secret is absent. System-level config => clones AND submodule updates.
+RUN printf '#!/bin/sh\nif [ -s /run/ghtoken ]; then printf "username=x-access-token\\n"; printf "password="; tr -d "\\n" < /run/ghtoken; printf "\\n"; fi\nexit 0\n' \
+        > /usr/local/bin/gh-cred-helper && chmod +x /usr/local/bin/gh-cred-helper \
+    && git config --system credential.helper /usr/local/bin/gh-cred-helper
+
+RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
+    git clone --depth 1 --branch "${CTRANSLATE2_REF}" --recursive \
         https://github.com/OpenNMT/CTranslate2.git /src/CTranslate2
 
 RUN cmake -B /src/CTranslate2/build -S /src/CTranslate2 \
@@ -70,7 +78,8 @@ RUN cd /src/CTranslate2/python \
 
 # --- onnxruntime-gpu (from source: official aarch64 cu13 wheels contain only
 # 89;90a;120a;121a SASS with no PTX - no sm_87, no sm_110, nothing to JIT) ----
-RUN git clone --depth 1 --branch "${ONNXRUNTIME_REF}" \
+RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
+    git clone --depth 1 --branch "${ONNXRUNTIME_REF}" \
         https://github.com/microsoft/onnxruntime /src/onnxruntime \
     && cd /src/onnxruntime && git submodule update --init --recursive
 
@@ -97,7 +106,8 @@ RUN cd /src/onnxruntime \
     && cp build/Linux/Release/dist/onnxruntime*.whl /wheels/
 
 # --- piper-tts (piper1-gpl; strips the onnxruntime dep, GPU ort wins later) --
-RUN git clone --depth 1 --branch "${PIPER_REF}" \
+RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
+    git clone --depth 1 --branch "${PIPER_REF}" \
         https://github.com/OHF-voice/piper1-gpl /src/piper1-gpl \
     && sed -i 's/"onnxruntime>=1,<2",//' /src/piper1-gpl/setup.py \
     && uv build --wheel --out-dir /wheels /src/piper1-gpl
@@ -112,7 +122,8 @@ RUN git clone --depth 1 --branch "${PIPER_REF}" \
 # alongside for the consuming images. Upstream ships no aarch64 CUDA-13
 # artifact (the official aarch64 +cuda wheel bundles ORT 1.11.0/CUDA 10.2).
 ARG SHERPA_ONNX_REF=v2.0.1
-RUN git clone --depth 1 --branch "${SHERPA_ONNX_REF}" \
+RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
+    git clone --depth 1 --branch "${SHERPA_ONNX_REF}" \
         https://github.com/k2-fsa/sherpa-onnx /src/sherpa-onnx
 
 RUN cd /src/sherpa-onnx \
