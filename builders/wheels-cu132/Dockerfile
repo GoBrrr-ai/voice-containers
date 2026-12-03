@@ -78,10 +78,17 @@ RUN cd /src/CTranslate2/python \
 
 # --- onnxruntime-gpu (from source: official aarch64 cu13 wheels contain only
 # 89;90a;120a;121a SASS with no PTX - no sm_87, no sm_110, nothing to JIT) ----
+# microsoft/onnxruntime vanished 2026-11-17 (onnx#8842, no MS statement);
+# pinned to the checksum-verified mirror — tarballs sha256-checked against
+# conda-forge & vcpkg pins (task/wiki/sources/onnxruntime-disappearance-
+# recovery.md). v1.31.1 == 6af1a932; restore microsoft/* on hash-clean
+# un-archive + one green CI, keep the rev pin regardless.
 RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
     git clone --depth 1 --branch "${ONNXRUNTIME_REF}" \
-        https://github.com/microsoft/onnxruntime /src/onnxruntime \
-    && cd /src/onnxruntime && git submodule update --init --recursive
+        https://github.com/Bradley01429/onnxruntime /src/onnxruntime \
+    && cd /src/onnxruntime \
+    && case "$(git rev-parse HEAD)" in 6af1a932*) ;; *) echo "ORT mirror rev mismatch (expected 6af1a932*)" && exit 1 ;; esac \
+    && git submodule update --init --recursive
 
 # CCCL device_transform.cuh breaks under GCC with CUDA 13.2 (qualified-name
 # specialization at global scope); patch it in the toolkit headers.
