@@ -179,7 +179,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_14">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="198.72" y="188.651706" transform="rotate(-0 198.72 188.651706)">✗ pocket-tts 18M (CUDA)</text>
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="198.72" y="188.651706" transform="rotate(-0 198.72 188.651706)">pocket-tts 18M (CUDA)</text>
      </g>
     </g>
     <g id="ytick_8">
@@ -189,7 +189,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_15">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="198.72" y="210.007161" transform="rotate(-0 198.72 210.007161)">✗ pocket-tts 100M (CPU)</text>
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="198.72" y="210.007161" transform="rotate(-0 198.72 210.007161)">pocket-tts 100M (CPU)</text>
      </g>
     </g>
     <g id="ytick_9">
@@ -199,7 +199,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_16">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="198.72" y="231.362615" transform="rotate(-0 198.72 231.362615)">✗ pocket-tts 18M (CPU)</text>
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="198.72" y="231.362615" transform="rotate(-0 198.72 231.362615)">pocket-tts 18M (CPU)</text>
      </g>
     </g>
    </g>
@@ -436,7 +436,7 @@ z
    <text style="font-size: 7.5px; font-family: 'DejaVu Sans'; text-anchor: start; fill: var(--dim)" x="14.4" y="301.168856" transform="rotate(-0 14.4 301.168856)">voice-containers bench · Jetson AGX Thor 128GB · LibriSpeech test-clean · 444 sents</text>
   </g>
   <g id="text_28">
-   <text style="font-size: 7.5px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--dim)" x="684.72" y="301.168856" transform="rotate(-0 684.72 301.168856)">commit cc5be46 · ✗ = hard-gate FAIL · MOS pending</text>
+   <text style="font-size: 7.5px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--dim)" x="684.72" y="301.168856" transform="rotate(-0 684.72 301.168856)">commit cc5be46 · MOS pending</text>
   </g>
  </g>
  <defs>

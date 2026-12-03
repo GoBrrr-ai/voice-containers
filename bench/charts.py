@@ -848,7 +848,7 @@ def tts_memory(rows: list[dict], mode: Mode = DARK):
 # Hard gates are separate from the score: violating one means UNDEPLOYABLE
 # for the target regardless of the aggregate (a 99-quality engine that
 # does not fit in memory must not outrank one that fits). Passing engines
-# rank by score; failures sink below them, marked ✗.
+# rank by score; failures sink below them.
 #
 # The synth-latency vector was dropped from TTS: it is RTF re-measured per
 # sentence (same measurement, same bottleneck) and double-counted
@@ -989,7 +989,7 @@ def _edge_chart(rows: list[dict], task: str, mode: Mode):
             evals.append((r, score, cov, failed))
     if len(evals) < 2:
         return None
-    # passing engines rank by score; gate failures sink below, marked ✗
+    # passing engines rank by score; gate failures sink below
     evals.sort(key=lambda e: (bool(e[3]), -e[1]))
     plt = _plt()
     fig, ax = plt.subplots(figsize=_figsize(len(evals), 4.2, 0.27))
@@ -997,7 +997,7 @@ def _edge_chart(rows: list[dict], task: str, mode: Mode):
     passing = [e for e in evals if not e[3]]
     ranks = {id(e[0]): i for i, e in enumerate(passing[:3], 1)}
     labels_raw = _labels([e[0] for e in evals], ranks=ranks)
-    names = [("✗ " if e[3] else "") + b for e, b in zip(evals, labels_raw)]
+    names = [b for _, b in zip(evals, labels_raw)]
     vals = [e[1] for e in evals]
     colors = [row_color(e[0]) for e in evals]
     value_labels = [
@@ -1011,11 +1011,11 @@ def _edge_chart(rows: list[dict], task: str, mode: Mode):
     if task == "stt":
         xlabel = f"edge deployment score (0–100; {vec_txt})"
         title = "Speech recognition — edge deployment score"
-        footer = " · ✗ = hard-gate FAIL"
+        footer = ""
     else:
         xlabel = f"edge deployment-performance score (0–100; {vec_txt})"
         title = "Speech synthesis — edge deployment-performance score"
-        footer = " · ✗ = hard-gate FAIL · MOS pending"
+        footer = " · MOS pending"
     _lollipop(
         ax,
         names,
@@ -1027,15 +1027,13 @@ def _edge_chart(rows: list[dict], task: str, mode: Mode):
         log=False,
         value_labels=value_labels,
     )
+    # gate failures carry no marker: the score and the gate columns carry the
+    # verdict, charts stay neutral
     for t, lab in zip(ax.get_yticklabels(), names):
-        if lab.startswith("✗"):
-            t.set_color(mode.red)
-            t.set_fontweight("bold")
-        else:
-            for rank, medal in _MEDAL.items():
-                if lab.startswith(medal):
-                    t.set_fontweight("bold")
-                    t.set_color(medal_colors(mode)[rank])
+        for rank, medal in _MEDAL.items():
+            if lab.startswith(medal):
+                t.set_fontweight("bold")
+                t.set_color(medal_colors(mode)[rank])
     _title(ax, title, mode)
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     _footer_common(fig, rows, mode, extra=footer)
