@@ -5,7 +5,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 TAG="${TAG:-narandill/edge-wheels:cu132}"
 # PARALLEL_JOBS=0 -> nproc (default); set lower on shared hosts
-docker build --build-arg PARALLEL_JOBS="${PARALLEL_JOBS:-0}" --target builder -t "$TAG" .
+# GH_TOKEN_BUILD (optional): github personal token passed to the builder as a
+#   BuildKit secret for the git clones; unset => anonymous.
+SECRET_ARGS=()
+[ -n "${GH_TOKEN_BUILD:-}" ] && SECRET_ARGS=(--secret "id=ghtoken,env=GH_TOKEN_BUILD")
+docker build --build-arg PARALLEL_JOBS="${PARALLEL_JOBS:-0}" --target builder -t "$TAG" "${SECRET_ARGS[@]}" .
 echo "Done: $TAG"
 echo "Wheels:"
 docker run --rm --runtime=runc --entrypoint ls "$TAG" /wheels

@@ -51,7 +51,15 @@ RUN if [ -f /usr/local/cuda/lib64/stubs/libcuda.so ]; then \
 # Frozen FindCUDA cannot parse two-digit majors ("11.0" -> Unknown CUDA
 # Architecture Name, upstream issue #2082): keep the dotted list single-digit
 # and inject Thor's sm_110 via explicit -gencode flags.
-RUN git clone --depth 1 --branch "${CTRANSLATE2_REF}" --recursive \
+# Optional GitHub token via BuildKit secret (--secret id=ghtoken,env=...):
+# some networks 401 anonymous git clones; the helper no-ops to anonymous when
+# the secret is absent. System-level config => clones AND submodule updates.
+RUN printf '#!/bin/sh\nif [ -s /run/ghtoken ]; then printf "username=x-access-token\\n"; printf "password="; tr -d "\\n" < /run/ghtoken; printf "\\n"; fi\nexit 0\n' \
+        > /usr/local/bin/gh-cred-helper && chmod +x /usr/local/bin/gh-cred-helper \
+    && git config --system credential.helper /usr/local/bin/gh-cred-helper
+
+RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
+    git clone --depth 1 --branch "${CTRANSLATE2_REF}" --recursive \
         https://github.com/OpenNMT/CTranslate2.git /src/CTranslate2
 
 RUN cmake -B /src/CTranslate2/build -S /src/CTranslate2 \
@@ -70,7 +78,13 @@ RUN cd /src/CTranslate2/python \
 
 # --- onnxruntime-gpu (from source: official aarch64 cu13 wheels contain only
 # 89;90a;120a;121a SASS with no PTX - no sm_87, no sm_110, nothing to JIT) ----
-RUN git clone --depth 1 --branch "${ONNXRUNTIME_REF}" \
+# NOTE: microsoft/onnxruntime was temporarily unavailable 2026-11..12-era
+# (onnx#8842); the current images were built from the pre-incident tree and
+# the recovery wheels cached in task/wheels-cu132/ (incident notes:
+# task/wiki/sources/onnxruntime-disappearance-recovery.md). Canonical URL
+# below; re-pin per those notes only if the registry misbehaves again.
+RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
+    git clone --depth 1 --branch "${ONNXRUNTIME_REF}" \
         https://github.com/microsoft/onnxruntime /src/onnxruntime \
     && cd /src/onnxruntime && git submodule update --init --recursive
 
@@ -97,9 +111,18 @@ RUN cd /src/onnxruntime \
     && cp build/Linux/Release/dist/onnxruntime*.whl /wheels/
 
 # --- piper-tts (piper1-gpl; strips the onnxruntime dep, GPU ort wins later) --
-RUN git clone --depth 1 --branch "${PIPER_REF}" \
+# The wheel bundles espeak-ng-data ONLY if src/piper/espeak-ng-data exists at
+# build time; the CMake populates it from the espeak ExternalProject, which is
+# fragile under uv-isolated builds. Seed it from the official PyPI wheel of the
+# SAME release instead (version-matched, files.pythonhosted-served).
+RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
+    git clone --depth 1 --branch "${PIPER_REF}" \
         https://github.com/OHF-voice/piper1-gpl /src/piper1-gpl \
+    && python3 -m pip download piper-tts==1.8.0 --no-deps -d /tmp/ptref --quiet \
+    && python3 -m zipfile -e "$(ls /tmp/ptref/piper_tts-1.8.0-*.whl)" /tmp/ptref/x \
+    && cp -r /tmp/ptref/x/piper/espeak-ng-data /src/piper1-gpl/src/piper/ \
     && sed -i 's/"onnxruntime>=1,<2",//' /src/piper1-gpl/setup.py \
+    && test -f /src/piper1-gpl/src/piper/espeak-ng-data/phontab \
     && uv build --wheel --out-dir /wheels /src/piper1-gpl
 
 # --- sherpa-onnx (GPU-capable wheel) -----------------------------------------
@@ -112,7 +135,8 @@ RUN git clone --depth 1 --branch "${PIPER_REF}" \
 # alongside for the consuming images. Upstream ships no aarch64 CUDA-13
 # artifact (the official aarch64 +cuda wheel bundles ORT 1.11.0/CUDA 10.2).
 ARG SHERPA_ONNX_REF=v2.0.1
-RUN git clone --depth 1 --branch "${SHERPA_ONNX_REF}" \
+RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
+    git clone --depth 1 --branch "${SHERPA_ONNX_REF}" \
         https://github.com/k2-fsa/sherpa-onnx /src/sherpa-onnx
 
 RUN cd /src/sherpa-onnx \

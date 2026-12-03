@@ -23,6 +23,7 @@ FAMILY_OF_PROJECT = {
     "parakeet-tdt-cpp-stt": "parakeet-tdt",
     "parakeet-tdt-ort-stt": "parakeet-tdt",
     "nemotron-streaming-stt": "nemotron-streaming",
+    "nemotron-transcribe-stt": "nemotron-transcribe",
     "pocket-tts": "pocket-tts",
 }
 
@@ -42,6 +43,7 @@ DEFAULT_FAMILY_COLORS = {
     "canary": "#F0E442",  # yellow — a canary, obviously
     "parakeet-tdt": "#CC79A7",  # pink (unused within the STT chart set)
     "nemotron-streaming": "#0072B2",  # blue
+    "nemotron-transcribe": "#00A3E0",  # NVIDIA azure
     "pocket-tts": "#E69F00",  # orange
 }
 FAMILY_COLORS = {**DEFAULT_FAMILY_COLORS, **BRAND_COLORS}
@@ -67,6 +69,7 @@ MODEL_COLORS = {
     "parakeet-tdt 0.6B v3 q4_k (cpp)": "#CC79A7",  # same model — quant variant
     "parakeet-tdt 0.6B v3 int4 (ORT)": "#CC79A7",  # same model — quant variant
     "nemotron-streaming 0.6B int8 (160 ms)": "#0072B2",  # Okabe-Ito blue
+    "nemotron-transcribe 30B-A4B fp8": "#00A3E0",  # NVIDIA azure
     # TTS
     "kokoro 82M int8": "#009E73",  # Okabe-Ito green
     "paradee 8M int8 (GPU)": "#F0E442",  # Okabe-Ito yellow
@@ -96,6 +99,7 @@ EMOJI = {
     "canary": "🐤",
     "parakeet-tdt": "🦜",
     "nemotron-streaming": "🔊",
+    "nemotron-transcribe": "🎙️",
     "pocket-tts": "🎒",
 }
 
@@ -164,6 +168,10 @@ PACKAGES = {
         "what": "Kyutai Pocket TTS — 100M flagship + 18M Orin-budget (official pkg), streaming + voice cloning",
         "streaming": "**true streaming** (~200 ms TTFA)",
     },
+    "nemotron-transcribe-stt": {
+        "what": "NVIDIA Nemotron 3.5 Transcribe 30B-A4B fp8 (40 langs, speaker tags, CTC timestamps) on vLLM + NeMo Speech; adapter chunking >30 min",
+        "streaming": "**SSE partial** single-shot; long-audio = single final frame",
+    },
 }
 
 
@@ -231,6 +239,8 @@ def display(row: dict) -> str:
         return "parakeet-tdt 0.6B v3 int8"
     if proj == "nemotron-streaming-stt":
         return "nemotron-streaming 0.6B int8 (160 ms)"
+    if proj == "nemotron-transcribe-stt":
+        return "nemotron-transcribe 30B-A4B fp8"
     if proj == "pocket-tts":
         lang = str((row.get("opts") or {}).get("language") or "")
         if "18m" in lang:

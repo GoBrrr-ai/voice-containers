@@ -1,0 +1,43 @@
+# Nemotron 3.5 Transcribe 30B-A4B (fp8) via voice-api serve — the generative
+# speechLM outlier of the roster: 32B-total MoE (~4.3B active) on vLLM +
+# NeMo Speech (`nemotron_speechlm` plugin), speaker tags + CTC timestamps,
+# 40 languages. Standalone run, cohort identical to thor_stt_baseline
+# (device/power/manifest) so rows are chart-comparable; engine ids stay
+# index-scoped per run file (nemotron_transcribe_0).
+# The ~12 min vLLM boot (33 GB fp8 weights + cudagraph capture) needs
+# serve.timeout_s — runner patch 2026-12-12 passes it to _wait_served.
+# mnbt 40960 / chunk regime 3000 s+10 s are baked in the image (see its
+# README; the #68203 encoder-budget math lives there too).
+run_name: thor_stt_nemotron_transcribe
+task: stt
+device_label: jetson-agx-thor-128gb
+power_profile: default            # same cohort semantic as the baseline run
+dataset:
+  name: librispeech
+  split: test-clean
+  language: en
+  manifest: manifests/stt_librispeech_test-clean_en_500_seed42.jsonl
+  n: 500
+  seed: 42
+normalizer: whisper_english
+cache_dir: datasets/cache
+engines:
+  - name: nemotron_transcribe     # narandill/nemotron-transcribe-stt (GPU fp8)
+    image: narandill/nemotron-transcribe-stt:0.1.0
+    backends: [cuda]
+    volumes:
+      - /home/narandill/models/nemotron-transcribe:/models/nemotron-transcribe
+    serve:
+      port: 8080
+      transport: openai
+      timeout_s: 1200             # vLLM weight load + graph capture; far > the 300 s default
+    opts:
+      lang: en
+streaming: {chunk_ms: 160, realtime_pass: false}   # v1: offline passes
+warmup_n: 5
+repeats: 1
+cooldown_s: 60
+soak_minutes: 0
+probes: {interval_ms: 1000, tegrastats: auto}
+publish_raw: true                   # metadata audit trail (default keys on "baseline" in run_name)
+output_dir: results

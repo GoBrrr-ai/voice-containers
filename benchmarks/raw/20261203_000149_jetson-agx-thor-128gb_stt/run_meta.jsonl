@@ -1,0 +1,1 @@
+{"engine": "nemotron_transcribe", "engine_id": "nemotron_transcribe_0", "load_ns_after_imports": 21225809328135, "actual_backend": "remote:openai", "requested_backend": "cuda"}

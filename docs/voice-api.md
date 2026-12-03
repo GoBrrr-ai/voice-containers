@@ -85,6 +85,7 @@ JSON body (OpenAI subset):
 | `nemotron-unified-asr` | STT | 〃 | — (CLI presets 0.16–2.08 s; parakeet-server has no partial surface) | `nemotron-labs-unified-asr-0.6b-q8_0` |
 | `canary-flash-stt` | STT | 〃 | — | `canary-180m-flash-int8` (en/de/es/fr + X↔EN translation via `CANARY_SRC_LANG`/`CANARY_TGT_LANG`) |
 | `parakeet-tdt-stt` | STT | 〃 | — | `parakeet-tdt-0.6b-v3-int8` (25 languages) |
+| `nemotron-transcribe-stt` | STT | 〃 (`verbose_json` adds words + segments + diarization) | **SSE partials** (backend delta stream) | `nemotron-3.5-transcribe-fp8` + `...-spk` (40 langs; PL "Leading", 3.81% FLEURS-pl; speaker tags + CTC word timestamps on `-spk`) |
 | `nemotron-streaming-stt` | STT | 〃 | **SSE partials** (`stream=true`; sherpa 160 ms profile, slice cadence) | `nemotron-streaming-160ms` |
 | `faster-whisper-stt` | STT | 〃 | **SSE partials** (`stream=true`; one partial per decode window) | `rhasspy/faster-whisper-tiny-int8` (99 languages; `WHISPER_MODEL`-selectable) |
 | `moonshine-streaming-stt` | STT | 〃 | **SSE partials** (`stream=true`; official CPU runtime, 320 ms cadence) or — on the CUDA ORT variant | `moonshine-streaming-medium` (CPU bundle) or `moonshine-streaming-medium-ort` (CUDA; auto-selected) |
