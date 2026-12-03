@@ -1029,7 +1029,8 @@ def _edge_chart(rows: list[dict], task: str, mode: Mode):
     )
     for t, lab in zip(ax.get_yticklabels(), names):
         if lab.startswith("✗"):
-            t.set_color(mode.red)
+            # gate failures keep their ✗ marker and bold weight; the red tint
+            # was dropped from the charts (score/logic unchanged)
             t.set_fontweight("bold")
         else:
             for rank, medal in _MEDAL.items():

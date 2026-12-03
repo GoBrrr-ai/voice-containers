@@ -219,7 +219,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_18">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="227.110272" transform="rotate(-0 335.745 227.110272)">✗ phonon-2.5 q8_0</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="227.110272" transform="rotate(-0 335.745 227.110272)">✗ phonon-2.5 q8_0</text>
      </g>
     </g>
     <g id="ytick_11">
@@ -229,7 +229,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_19">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="244.536489" transform="rotate(-0 335.745 244.536489)">✗ canary-180m-flash int8 (CPU)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="244.536489" transform="rotate(-0 335.745 244.536489)">✗ canary-180m-flash int8 (CPU)</text>
      </g>
     </g>
     <g id="ytick_12">
@@ -239,7 +239,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_20">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="261.962705" transform="rotate(-0 335.745 261.962705)">✗ nemotron-unified 0.6B q8_0</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="261.962705" transform="rotate(-0 335.745 261.962705)">✗ nemotron-unified 0.6B q8_0</text>
      </g>
     </g>
     <g id="ytick_13">
@@ -249,7 +249,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_21">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="279.388922" transform="rotate(-0 335.745 279.388922)">✗ canary-180m-flash int8 (CUDA)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="279.388922" transform="rotate(-0 335.745 279.388922)">✗ canary-180m-flash int8 (CUDA)</text>
      </g>
     </g>
     <g id="ytick_14">
@@ -259,7 +259,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_22">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="296.815138" transform="rotate(-0 335.745 296.815138)">✗ redux packed (CPU)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="296.815138" transform="rotate(-0 335.745 296.815138)">✗ redux packed (CPU)</text>
      </g>
     </g>
     <g id="ytick_15">
@@ -269,7 +269,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_23">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="314.241354" transform="rotate(-0 335.745 314.241354)">✗ moonshine-streaming medium int8</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="314.241354" transform="rotate(-0 335.745 314.241354)">✗ moonshine-streaming medium int8</text>
      </g>
     </g>
     <g id="ytick_16">
@@ -279,7 +279,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_24">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="331.667571" transform="rotate(-0 335.745 331.667571)">✗ parakeet-tdt 0.6B v3 int8 (CPU)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="331.667571" transform="rotate(-0 335.745 331.667571)">✗ parakeet-tdt 0.6B v3 int8 (CPU)</text>
      </g>
     </g>
     <g id="ytick_17">
@@ -289,7 +289,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_25">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="349.093787" transform="rotate(-0 335.745 349.093787)">✗ moonshine-streaming medium fp32 (ORT) (CPU)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="349.093787" transform="rotate(-0 335.745 349.093787)">✗ moonshine-streaming medium fp32 (ORT) (CPU)</text>
      </g>
     </g>
     <g id="ytick_18">
@@ -299,7 +299,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_26">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="366.520004" transform="rotate(-0 335.745 366.520004)">✗ parakeet-tdt 0.6B v3 int8 (CUDA)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="366.520004" transform="rotate(-0 335.745 366.520004)">✗ parakeet-tdt 0.6B v3 int8 (CUDA)</text>
      </g>
     </g>
     <g id="ytick_19">
@@ -309,7 +309,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_27">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="383.94622" transform="rotate(-0 335.745 383.94622)">✗ moonshine-streaming medium fp32 (ORT) (CUDA)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="383.94622" transform="rotate(-0 335.745 383.94622)">✗ moonshine-streaming medium fp32 (ORT) (CUDA)</text>
      </g>
     </g>
     <g id="ytick_20">
@@ -319,7 +319,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_28">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="401.372437" transform="rotate(-0 335.745 401.372437)">✗ nemotron-transcribe 30B-A4B fp8</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="401.372437" transform="rotate(-0 335.745 401.372437)">✗ nemotron-transcribe 30B-A4B fp8</text>
      </g>
     </g>
     <g id="ytick_21">
@@ -329,7 +329,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_29">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="418.798653" transform="rotate(-0 335.745 418.798653)">✗ nemotron-streaming 0.6B int8 (160 ms) (CPU)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="418.798653" transform="rotate(-0 335.745 418.798653)">✗ nemotron-streaming 0.6B int8 (160 ms) (CPU)</text>
      </g>
     </g>
     <g id="ytick_22">
@@ -339,7 +339,7 @@ L -3.5 0
       </g>
      </g>
      <g id="text_30">
-      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--red)" x="335.745" y="436.22487" transform="rotate(-0 335.745 436.22487)">✗ nemotron-streaming 0.6B int8 (160 ms) (CUDA)</text>
+      <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: var(--text)" x="335.745" y="436.22487" transform="rotate(-0 335.745 436.22487)">✗ nemotron-streaming 0.6B int8 (160 ms) (CUDA)</text>
      </g>
     </g>
    </g>
