@@ -111,10 +111,18 @@ RUN cd /src/onnxruntime \
     && cp build/Linux/Release/dist/onnxruntime*.whl /wheels/
 
 # --- piper-tts (piper1-gpl; strips the onnxruntime dep, GPU ort wins later) --
+# The wheel bundles espeak-ng-data ONLY if src/piper/espeak-ng-data exists at
+# build time; the CMake populates it from the espeak ExternalProject, which is
+# fragile under uv-isolated builds. Seed it from the official PyPI wheel of the
+# SAME release instead (version-matched, files.pythonhosted-served).
 RUN --mount=type=secret,id=ghtoken,target=/run/ghtoken,required=false \
     git clone --depth 1 --branch "${PIPER_REF}" \
         https://github.com/OHF-voice/piper1-gpl /src/piper1-gpl \
+    && python3 -m pip download piper-tts==1.8.0 --no-deps -d /tmp/ptref --quiet \
+    && python3 -m zipfile -e "$(ls /tmp/ptref/piper_tts-1.8.0-*.whl)" /tmp/ptref/x \
+    && cp -r /tmp/ptref/x/piper/espeak-ng-data /src/piper1-gpl/src/piper/ \
     && sed -i 's/"onnxruntime>=1,<2",//' /src/piper1-gpl/setup.py \
+    && test -f /src/piper1-gpl/src/piper/espeak-ng-data/phontab \
     && uv build --wheel --out-dir /wheels /src/piper1-gpl
 
 # --- sherpa-onnx (GPU-capable wheel) -----------------------------------------
