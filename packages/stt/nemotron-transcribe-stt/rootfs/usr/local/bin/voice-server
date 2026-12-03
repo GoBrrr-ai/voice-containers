@@ -28,7 +28,6 @@ import json
 import os
 import re
 import signal
-import sys
 import threading
 import urllib.error
 import urllib.request
@@ -73,14 +72,46 @@ CHUNK_LEN_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_LEN_S", "1500"))
 CHUNK_OVERLAP_S = int(os.environ.get("NEMOTRANSCRIBE_CHUNK_OVERLAP_S", "60"))
 
 LANGUAGES = {
-    "cs": "Czech", "nl": "Dutch", "en": "English", "fr": "French", "de": "German",
-    "hi": "Hindi", "it": "Italian", "ko": "Korean", "pl": "Polish", "pt": "Portuguese",
-    "ru": "Russian", "sk": "Slovak", "es": "Spanish", "bg": "Bulgarian", "hr": "Croatian",
-    "da": "Danish", "et": "Estonian", "fi": "Finnish", "hu": "Hungarian", "ja": "Japanese",
-    "lv": "Latvian", "lt": "Lithuanian", "ro": "Romanian", "sl": "Slovenian", "sv": "Swedish",
-    "th": "Thai", "tr": "Turkish", "uk": "Ukrainian", "ar": "Arabic", "bn": "Bengali",
-    "zh": "Chinese", "el": "Greek", "he": "Hebrew", "id": "Indonesian", "mt": "Maltese",
-    "mr": "Marathi", "tl": "Filipino", "ta": "Tamil", "te": "Telugu", "vi": "Vietnamese",
+    "cs": "Czech",
+    "nl": "Dutch",
+    "en": "English",
+    "fr": "French",
+    "de": "German",
+    "hi": "Hindi",
+    "it": "Italian",
+    "ko": "Korean",
+    "pl": "Polish",
+    "pt": "Portuguese",
+    "ru": "Russian",
+    "sk": "Slovak",
+    "es": "Spanish",
+    "bg": "Bulgarian",
+    "hr": "Croatian",
+    "da": "Danish",
+    "et": "Estonian",
+    "fi": "Finnish",
+    "hu": "Hungarian",
+    "ja": "Japanese",
+    "lv": "Latvian",
+    "lt": "Lithuanian",
+    "ro": "Romanian",
+    "sl": "Slovenian",
+    "sv": "Swedish",
+    "th": "Thai",
+    "tr": "Turkish",
+    "uk": "Ukrainian",
+    "ar": "Arabic",
+    "bn": "Bengali",
+    "zh": "Chinese",
+    "el": "Greek",
+    "he": "Hebrew",
+    "id": "Indonesian",
+    "mt": "Maltese",
+    "mr": "Marathi",
+    "tl": "Filipino",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "vi": "Vietnamese",
 }
 
 PROMPT_PLAIN = (
@@ -122,7 +153,9 @@ def _resample_16k(samples, sr):
     if resample_poly is not None and up * down <= 8:
         return resample_poly(samples, up, down).astype(np.float32)
     n = max(1, int(len(samples) * 16000 / sr))
-    return np.interp(np.arange(n) * sr / 16000.0, np.arange(len(samples)), samples).astype(np.float32)
+    return np.interp(
+        np.arange(n) * sr / 16000.0, np.arange(len(samples)), samples
+    ).astype(np.float32)
 
 
 def _load_pcm16k(wav_bytes):
@@ -140,7 +173,9 @@ def _load_pcm16k(wav_bytes):
 
 def _wav_b64(samples):
     """float32 mono samples -> (16 kHz PCM s16 WAV b64, duration s)"""
-    out = np.clip(np.asarray(samples, dtype=np.float32) * 32767.0, -32768, 32767).astype(np.int16)
+    out = np.clip(
+        np.asarray(samples, dtype=np.float32) * 32767.0, -32768, 32767
+    ).astype(np.int16)
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
@@ -177,12 +212,12 @@ def _post_json(path, payload, timeout=BACKEND_TIMEOUT):
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)  # nosec B310 - loopback vLLM backend
 
 
 def _get_json(path, timeout=4):
     try:
-        with urllib.request.urlopen(BACKEND + path, timeout=timeout) as r:
+        with urllib.request.urlopen(BACKEND + path, timeout=timeout) as r:  # nosec B310 - loopback vLLM health probe
             raw = r.read()
             # vLLM /health answers 200 with an empty body — tolerate it
             return r.status, (json.loads(raw) if raw.strip() else {})
@@ -220,7 +255,7 @@ def _quiet_mask(samples, sr=16000):
     sec = len(samples) // sr
     if sec < 4:
         return None, None
-    rms = np.sqrt((samples[:sec * sr].reshape(sec, sr) ** 2).mean(axis=1))
+    rms = np.sqrt((samples[: sec * sr].reshape(sec, sr) ** 2).mean(axis=1))
     thr = max(0.004, float(np.percentile(rms, 12)))
     return rms < thr, thr
 
@@ -297,11 +332,16 @@ def _embedder():
                     return enc.embed_utterance(pcm.astype(np.float32) / 32768.0)
 
                 _EMBEDDER = _emb
-                print("[voice-server] seam verification: resemblyzer d-vector (cpu)",
-                      flush=True)
+                print(
+                    "[voice-server] seam verification: resemblyzer d-vector (cpu)",
+                    flush=True,
+                )
             except Exception as e:
-                print(f"[voice-server] speaker embeddings unavailable ({e}); "
-                      "seam merge = word co-occurrence only", flush=True)
+                print(
+                    f"[voice-server] speaker embeddings unavailable ({e}); "
+                    "seam merge = word co-occurrence only",
+                    flush=True,
+                )
     return _EMBEDDER
 
 
@@ -321,8 +361,11 @@ def _label_centroid(embed, samples, segs):
         except Exception:
             _EMB_FAILS += 1
             if _EMB_FAILS == 1:  # degrade loudly once, then stay quiet
-                print("[voice-server] speaker-embed errors; verification "
-                      "degraded to co-occurrence margins", flush=True)
+                print(
+                    "[voice-server] speaker-embed errors; verification "
+                    "degraded to co-occurrence margins",
+                    flush=True,
+                )
             continue
         n = float(np.linalg.norm(v))
         if n > 0 and np.isfinite(v).all():
@@ -377,11 +420,14 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
         b64, _ = _wav_b64(samples)
         return _engine_transcribe(spk, language, ctx_terms, b64, dur)
 
-    print(f"[voice-server] long audio ({dur:.0f}s) -> {len(bounds)} chunks "
-          f"~{CHUNK_LEN_S}s/+{CHUNK_OVERLAP_S}s overlap", flush=True)
+    print(
+        f"[voice-server] long audio ({dur:.0f}s) -> {len(bounds)} chunks "
+        f"~{CHUNK_LEN_S}s/+{CHUNK_OVERLAP_S}s overlap",
+        flush=True,
+    )
     results = []
     for i, (a, b) in enumerate(bounds):
-        chunk = samples[int(a * 16000):int(b * 16000)]
+        chunk = samples[int(a * 16000) : int(b * 16000)]
         b64, _ = _wav_b64(chunk)
         res = None
         for attempt in (0, 1):
@@ -390,18 +436,30 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
                 break
             except Exception as e:
                 if attempt:
-                    raise RuntimeError(f"chunk {i} [{a:.0f}-{b:.0f}s] failed: {e}") from e
-                print(f"[voice-server] chunk {i} failed once, retrying: {e}", flush=True)
+                    raise RuntimeError(
+                        f"chunk {i} [{a:.0f}-{b:.0f}s] failed: {e}"
+                    ) from e
+                print(
+                    f"[voice-server] chunk {i} failed once, retrying: {e}", flush=True
+                )
         text, ctc, _ = res
         words = [dict(w) for w in ((ctc or {}).get("words") or [])]
         for w in words:
             w["start"] = float(w["start"]) + a
             w["end"] = float(w["end"]) + a
             w["speaker"] = str(w.get("speaker"))
-        diar = [{"speaker": str(s.get("speaker")), "start": float(s["start"]) + a,
-                 "end": float(s["end"]) + a} for s in ((ctc or {}).get("diarization") or [])]
+        diar = [
+            {
+                "speaker": str(s.get("speaker")),
+                "start": float(s["start"]) + a,
+                "end": float(s["end"]) + a,
+            }
+            for s in ((ctc or {}).get("diarization") or [])
+        ]
         err = f"chunk {i}: {ctc['error']}" if (ctc and ctc.get("error")) else None
-        results.append({"a": a, "b": b, "words": words, "diar": diar, "text": text, "err": err})
+        results.append(
+            {"a": a, "b": b, "words": words, "diar": diar, "text": text, "err": err}
+        )
 
     # label reconciliation: chunk 0 is canonical; each seam maps local->canonical.
     # Primary evidence: same-instant word co-occurrence. The speaker embedder, when
@@ -420,7 +478,11 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
                 la_c = canon[i - 1].get(wa["speaker"], wa["speaker"])
                 for wb in cur["words"]:
                     o = min(wa["end"], wb["end"]) - max(wa["start"], wb["start"])
-                    if o > 0.2 and max(wa["start"], wb["start"]) < hi and min(wa["end"], wb["end"]) > lo:
+                    if (
+                        o > 0.2
+                        and max(wa["start"], wb["start"]) < hi
+                        and min(wa["end"], wb["end"]) > lo
+                    ):
                         key = (la_c, wb["speaker"])
                         score[key] = score.get(key, 0.0) + o
             top, second = {}, {}
@@ -437,8 +499,9 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
                 used.add(lc)
             for lb, (lc, w) in top.items():
                 # unambiguous iff the pair the greedy ASSIGNED is the clear winner
-                strong[lb] = (cooc.get(lb) == lc and w >= 1.0
-                              and w >= 2 * second.get(lb, 0.0))
+                strong[lb] = (
+                    cooc.get(lb) == lc and w >= 1.0 and w >= 2 * second.get(lb, 0.0)
+                )
         emb = _emb_map(embed, samples, prev, cur, canon[i - 1])
         labs = _chunk_labels(cur)
         # one-to-one assignment, strongest evidence first: same-instant word
@@ -462,7 +525,7 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
             taken.add(lc)
         for lb in labs:
             mapping.setdefault(lb, None)
-        prev_canon = {canon[i - 1][l] for l in _chunk_labels(prev)}
+        prev_canon = {canon[i - 1][lab] for lab in _chunk_labels(prev)}
         filled = {v for v in mapping.values() if v is not None}
         if len(labs) == 2 and len(prev_canon) == 2 and len(filled) == 1:
             rest = prev_canon - filled
@@ -499,7 +562,9 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
     diar_out.sort(key=lambda s: s["start"])
 
     if not spk:
-        text = " ".join(t.strip() for t in (r["text"] for r in results) if t and t.strip())
+        text = " ".join(
+            t.strip() for t in (r["text"] for r in results) if t and t.strip()
+        )
         return text, None, dur
 
     parts, last = [], None
@@ -512,7 +577,11 @@ def _chunked_transcribe(spk, language, ctx_terms, samples, dur):
         parts.append(w.get("word") or "")
     text = " ".join(p.strip() for p in parts if p.strip())
     errs = [r["err"] for r in results if r["err"]]
-    ctc = {"words": words_out, "diarization": diar_out, "error": "; ".join(errs) or None}
+    ctc = {
+        "words": words_out,
+        "diarization": diar_out,
+        "error": "; ".join(errs) or None,
+    }
     return text, ctc, dur
 
 
@@ -553,7 +622,10 @@ def _request_body(spk, language, ctx_terms, b64, stream):
                 "role": "user",
                 "content": [
                     {"type": "text", "text": _prompt(spk, lang, ctx_terms)},
-                    {"type": "audio_url", "audio_url": {"url": f"data:audio/wav;base64,{b64}"}},
+                    {
+                        "type": "audio_url",
+                        "audio_url": {"url": f"data:audio/wav;base64,{b64}"},
+                    },
                 ],
             }
         ],
@@ -627,7 +699,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _fail(self, code, msg):
-        _json_response(self, code, {"error": {"message": msg, "type": "invalid_request_error"}})
+        _json_response(
+            self, code, {"error": {"message": msg, "type": "invalid_request_error"}}
+        )
 
     def _auth_ok(self):
         tok = os.environ.get("VOICE_API_TOKEN")
@@ -641,8 +715,16 @@ class Handler(BaseHTTPRequestHandler):
             return True  # orchestrator healthchecks cannot send the token
         if self._auth_ok():
             return True
-        _json_response(self, 401, {"error": {"message": "invalid or missing bearer token",
-                                             "type": "authentication_error"}})
+        _json_response(
+            self,
+            401,
+            {
+                "error": {
+                    "message": "invalid or missing bearer token",
+                    "type": "authentication_error",
+                }
+            },
+        )
         return False
 
     def do_GET(self):
@@ -651,15 +733,19 @@ class Handler(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p == "/health":
             code, _ = _get_json("/health")
-            _json_response(self, 200, {
-                "status": "ok" if code else "degraded",
-                "engine": ENGINE,
-                "version": VERSION,
-                "model": SERVED,
-                "variant": VARIANT,
-                "backend": "up" if code else "down",
-                "backend_port": BACKEND.rsplit(":", 1)[-1],
-            })
+            _json_response(
+                self,
+                200,
+                {
+                    "status": "ok" if code else "degraded",
+                    "engine": ENGINE,
+                    "version": VERSION,
+                    "model": SERVED,
+                    "variant": VARIANT,
+                    "backend": "up" if code else "down",
+                    "backend_port": BACKEND.rsplit(":", 1)[-1],
+                },
+            )
         elif p in ("/v1/voices", "/v1/models"):
             _json_response(self, 200, _voices_payload())
         else:
@@ -692,7 +778,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._auth_check():
             return
         path, _, query = self.path.partition("?")
-        qv = {k: v for k, _, v in (seg.partition("=") for seg in query.split("&") if seg)}
+        qv = {
+            k: v for k, _, v in (seg.partition("=") for seg in query.split("&") if seg)
+        }
         want_stream = qv.get("stream", "").lower() in ("true", "1")
         if path != "/v1/audio/transcriptions":
             _json_response(self, 404, {"error": {"message": "not found"}})
@@ -711,7 +799,10 @@ class Handler(BaseHTTPRequestHandler):
             fmt = fields.get("response_format") or "json"
             language = fields.get("language") or language
             ctx_terms = fields.get("prompt") or ctx_terms
-            want_stream = want_stream or fields.get("stream", "").lower() in ("true", "1")
+            want_stream = want_stream or fields.get("stream", "").lower() in (
+                "true",
+                "1",
+            )
         else:
             wav = body  # raw WAV body fallback
         if fmt not in ("json", "text", "verbose_json"):
@@ -720,7 +811,10 @@ class Handler(BaseHTTPRequestHandler):
         if not model:
             model = BASE_ID  # single-model default: plain voice
         if model not in VOICE_IDS:
-            self._fail(400, f"unknown model {model!r}; supported: [{VOICE_IDS[0]!r}, {VOICE_IDS[1]!r}]")
+            self._fail(
+                400,
+                f"unknown model {model!r}; supported: [{VOICE_IDS[0]!r}, {VOICE_IDS[1]!r}]",
+            )
             return
         spk = model.endswith("-spk")
         try:
@@ -732,7 +826,9 @@ class Handler(BaseHTTPRequestHandler):
         if dur_s > CHUNK_THRESHOLD_S:
             try:
                 with _LOCK:
-                    text, ctc, dur = _chunked_transcribe(spk, language, ctx_terms, samples, dur_s)
+                    text, ctc, dur = _chunked_transcribe(
+                        spk, language, ctx_terms, samples, dur_s
+                    )
             except Exception as e:
                 self._json_error(500, e)
                 return
@@ -752,7 +848,9 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             with _LOCK:
-                text, ctc, dur = _engine_transcribe(spk, language, ctx_terms, b64, dur_s)
+                text, ctc, dur = _engine_transcribe(
+                    spk, language, ctx_terms, b64, dur_s
+                )
         except Exception as e:
             self._json_error(500, e)
             return
@@ -778,7 +876,9 @@ class Handler(BaseHTTPRequestHandler):
                     if ctc.get("diarization"):
                         out["diarization"] = ctc["diarization"]
                     if ctc.get("speaker_tag_to_diarization_speaker"):
-                        out["speaker_tag_to_diarization_speaker"] = ctc["speaker_tag_to_diarization_speaker"]
+                        out["speaker_tag_to_diarization_speaker"] = ctc[
+                            "speaker_tag_to_diarization_speaker"
+                        ]
                     if ctc.get("error"):
                         out["ctc_error"] = ctc["error"]
                 out["segments"] = _segments_from_tags(text)
@@ -817,7 +917,10 @@ def _serve():
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
-    print(f"[voice-server] vLLM backend {BACKEND} | voices: {VOICE_IDS[0]}, {VOICE_IDS[1]} | port {PORT}", flush=True)
+    print(
+        f"[voice-server] vLLM backend {BACKEND} | voices: {VOICE_IDS[0]}, {VOICE_IDS[1]} | port {PORT}",
+        flush=True,
+    )
     srv.serve_forever()
 
 

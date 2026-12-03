@@ -23,12 +23,10 @@ for f in \
 done
 
 : > "$WORK/files.txt"
-for f in "$WORK"/lib/_moe_C_stable_libtorch.abi3.so; do
-  [ -f "$f" ] && echo "REQUIRE /verify/${f#"$WORK"/}" >> "$WORK/files.txt"
-done
-for f in "$WORK"/lib/libtorch_cuda.so; do
-  [ -f "$f" ] && echo "INFO /verify/${f#"$WORK"/}" >> "$WORK/files.txt"
-done
+f="$WORK/lib/_moe_C_stable_libtorch.abi3.so"
+[ -f "$f" ] && echo "REQUIRE /verify/${f#"$WORK"/}" >> "$WORK/files.txt"
+f="$WORK/lib/libtorch_cuda.so"
+[ -f "$f" ] && echo "INFO /verify/${f#"$WORK"/}" >> "$WORK/files.txt"
 if [ ! -s "$WORK/files.txt" ]; then
   echo "no CUDA artifacts found in $IMAGE"; exit 1
 fi
